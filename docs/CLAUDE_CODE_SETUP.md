@@ -52,9 +52,10 @@ Installed into the project's `.claude/skills` by `npx skills add ... --agent cla
 |---|---|---|
 | `gemini-live-api-dev` | `google-gemini/gemini-skills` | Live API: WebSocket streaming, audio formats (input PCM 16-bit mono 16 kHz), VAD and barge-in, native audio, function calling, session resumption, ephemeral tokens. Consult before any gateway or agent code. |
 | `gemini-api-dev` | `google-gemini/gemini-skills` | General Gemini API and `google-genai` SDK best practices, current model guidance, deprecated model guardrails. |
-| ADK skills (`adk-dev-guide` and others) | `google/adk-docs` | ADK development lifecycle and coding guidelines, cheatsheet. The ADK repo marks the dev guide as always-active for ADK sessions. |
 | `gemini-live-api` (optional) | `google/skills` | A skill for generating a Live API client that targets the **Gemini Enterprise** Live API over WebSockets, plus a demo front end. Worth reading once while we wait for the organisers' answer on what "Gemini Enterprise" means. Install command (verify first): `npx skills add google/skills --skill gemini-live-api --agent claude-code`. |
 | Agents CLI skills (optional) | `uvx google-agents-cli setup` | Google's skill sets for ADK project scaffolding, evaluation, deployment (Agent Runtime, Cloud Run, GKE), publishing agents to Gemini Enterprise, tracing. Useful at WP-6.1 (deploy) and S6 (Ops agent). It scaffolds projects with its own layout: run it in a scratch folder and copy ideas, do not let it restructure this repo. |
+
+ADK knowledge comes from the `adk-docs` MCP server (section 4) plus the `gemini-live-api-dev` and `gemini-api-dev` skills. We do not install separate ADK skills.
 
 Warning about model names: skills and docs disagree and age quickly. `docs/DECISIONS.md` OQ-2 and spike SP1 decide the model ID. If a skill says one model and DECISIONS says another, DECISIONS wins.
 
