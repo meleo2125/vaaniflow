@@ -111,6 +111,7 @@ def _rank(
     query_form = _forms(pack, query, customer=customer)
     honorifics = pack.lexicon.get("customers", {}).get("honorifics", []) if customer else []
     anchors = set(query_form) - {phonetic(word) for word in honorifics}
+    cutoff = pack.matching.fuzzy_score_cutoff if pack.matching else 0.0
     matches = []
     for record in records:
         aliases = record["aliases"]
@@ -131,7 +132,7 @@ def _rank(
                 len(query_form) == len(form) and not anchors.isdisjoint(form)
             ):
                 score = max(score, fuzz.ratio(" ".join(query_form), " ".join(form)) / 100)
-        if score:
+        if score > cutoff:
             matches.append(
                 Match(record, score, exact, route is not None and record.get("route") == route)
             )

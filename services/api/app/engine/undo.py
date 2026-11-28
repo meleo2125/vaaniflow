@@ -1,0 +1,115 @@
+"""Reverse a posted order without deleting its audit trail."""
+
+from datetime import datetime
+
+from firebase_admin.firestore import Client, Transaction, transactional
+from google.cloud.firestore_v1.base_query import FieldFilter
+
+from app.engine.catalog import Customer, Sku
+from app.tool_models import OrderLine, UndoOrderData
+
+
+def commit_undo(
+    client: Client,
+    *,
+    order_id: str | None,
+    session_id: str,
+    now: datetime,
+) -> tuple[str, UndoOrderData | None]:
+    orders = client.collection("orders")
+    if order_id is None:
+        last = max(
+            orders.where(filter=FieldFilter("session_id", "==", session_id)).stream(),
+            key=lambda doc: (doc.get("created_at"), doc.id),
+            default=None,
+        )
+        if last is None:
+            return "NOT_FOUND", None
+        order_id = last.id
+    if not order_id or "/" in order_id or order_id in (".", ".."):
+        return "NOT_FOUND", None
+
+    code = _undo(client.transaction(), client, order_id, now)
+    if code != "OK":
+        return code, None
+    stored = orders.document(order_id).get().to_dict()
+    if stored is None or stored.get("status") != "undone":
+        return "INTERNAL_ERROR", None
+    return "OK", UndoOrderData(order_id=order_id, status="undone")
+
+
+@transactional
+def _undo(transaction: Transaction, client: Client, order_id: str, now: datetime) -> str:
+    order = client.collection("orders").document(order_id)
+    stored = order.get(transaction=transaction).to_dict()
+    if stored is None:
+        return "NOT_FOUND"
+    if stored["status"] != "confirmed":
+        return "UNDO_NOT_ALLOWED"
+    delivery = client.collection("deliveries").document(order_id).get(transaction=transaction)
+    if delivery.exists and delivery.get("status") == "delivered":
+        return "UNDO_NOT_ALLOWED"
+
+    ledger = client.collection("ledger")
+    debits = list(
+        ledger.where(filter=FieldFilter("order_id", "==", order_id))
+        .where(filter=FieldFilter("type", "==", "debit"))
+        .limit(2)
+        .stream(transaction=transaction)
+    )
+    if len(debits) != 1:
+        return "UNDO_NOT_ALLOWED"
+    debit = debits[0]
+    amount = debit.get("amount")
+    customer_id = stored["customer_id"]
+    if (
+        type(amount) is not int
+        or amount != stored["total"]
+        or debit.get("customer_id") != customer_id
+    ):
+        return "UNDO_NOT_ALLOWED"
+
+    customer_ref = client.collection("customers").document(customer_id)
+    row = customer_ref.get(transaction=transaction).to_dict()
+    if row is None:
+        return "NOT_FOUND"
+    customer = Customer.model_validate(row)
+    restore: dict[str, int] = {}
+    for line in stored["lines"]:
+        item = OrderLine.model_validate(line)
+        restore[item.sku_id] = restore.get(item.sku_id, 0) + item.qty
+    sku_refs = {sku_id: client.collection("skus").document(sku_id) for sku_id in restore}
+    stocks = {}
+    for sku_id, ref in sku_refs.items():
+        row = ref.get(transaction=transaction).to_dict()
+        if row is None:
+            return "NOT_FOUND"
+        stocks[sku_id] = Sku.model_validate(row).stock
+
+    transaction.update(order, {"status": "undone"})
+    transaction.update(customer_ref, {"outstanding": customer.outstanding - amount})
+    transaction.create(
+        ledger.document(f"{order_id}-reversal"),
+        {
+            "customer_id": customer_id,
+            "order_id": order_id,
+            "type": "reversal",
+            "amount": amount,
+            "reason": "undo",
+            "created_at": now,
+            "reverses": debit.id,
+        },
+    )
+    for sku_id, qty in restore.items():
+        transaction.update(sku_refs[sku_id], {"stock": stocks[sku_id] + qty})
+        transaction.create(
+            client.collection("stock_movements").document(),
+            {
+                "sku_id": sku_id,
+                "order_id": order_id,
+                "delta": qty,
+                "reason": "undo",
+                "created_at": now,
+            },
+        )
+    return "OK"

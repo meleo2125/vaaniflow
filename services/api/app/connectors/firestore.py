@@ -51,6 +51,8 @@ class FirestoreConnector:
         return self._get("deliveries", order_id, "order_id")
 
     def _get(self, collection: str, document_id: str, id_field: str) -> Record | None:
+        if not document_id or "/" in document_id or document_id in (".", ".."):
+            return None
         snapshot = self._client.collection(collection).document(document_id).get()
         return self._record(snapshot, id_field) if snapshot.exists else None
 

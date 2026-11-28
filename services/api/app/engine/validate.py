@@ -12,10 +12,8 @@ from app.engine.catalog import Customer, Sku
 from app.engine.confidence import (
     ConfidenceSlot,
     SpeechEvidence,
-    agreement,
     confidence_score,
     entity_signal,
-    heard_quantity,
     history_signal,
 )
 from app.engine.matching import Match, rank_customers, rank_skus, spoken_alias
@@ -50,13 +48,13 @@ def _score(
     field: str,
     entity_id: str,
     *,
-    heard: bool,
+    heard: bool | None,
     history: float = 0.7,
 ) -> float:
     return confidence_score(
         pack.confidence,
         entity_signal(matches, field, entity_id),
-        agreement(evidence, matched=heard),
+        float(heard) if heard is not None else None,
         history,
         evidence.snr_db,
     )
@@ -70,7 +68,6 @@ def _confidence_slots(
     customers_catalog: list[Record],
     skus_catalog: list[Record],
     route: int | None,
-    max_qty: int,
 ) -> list[ConfidenceSlot]:
     evidence = draft.customer_evidence
     alias = _entity(evidence, customer.name, customer.aliases)
@@ -109,7 +106,8 @@ def _confidence_slots(
             )
         )
         evidence = draft.qty_evidence[sku_id]
-        heard = bool(evidence.transcript and heard_quantity(evidence.transcript, line.qty, max_qty))
+        observed_qty = evidence.quantity_for(sku_id)
+        heard = observed_qty == line.qty if observed_qty is not None else None
         slots.append(
             ConfidenceSlot(
                 slot="qty",
@@ -167,7 +165,7 @@ def evaluate_draft(
     credit, issues = policy.check(customer, lines, master, recent_orders, now)
     tier = highest_tier(issues)
     anomalies = {issue.sku_id for issue in issues if issue.code == "QTY_ANOMALY"}
-    draft = _record_repeats(draft, anomalies, evidence, policy.max_qty, master)
+    draft = _record_repeats(draft, anomalies, evidence)
     pending_reasks = anomalies - draft.repeated_anomalies
     confidence = _confidence_slots(
         draft,
@@ -177,7 +175,6 @@ def evaluate_draft(
         customers_catalog,
         skus_catalog,
         route,
-        policy.max_qty,
     )
     reask = [
         slot
@@ -189,6 +186,11 @@ def evaluate_draft(
         hint = "Explain the blocking issues before making any further changes."
     elif reask:
         hint = "Re-ask only the listed slots before proceeding."
+    elif tier == "T2" and all(issue.code == "DUPLICATE_SUSPECTED" for issue in issues):
+        hint = (
+            "Explain the duplicate and ask the rep whether to seek owner approval. "
+            "If they agree, use and name the approval reason QTY_ANOMALY."
+        )
     elif tier == "T2":
         hint = "Explain the issues and ask the rep whether to seek owner approval."
     else:
@@ -210,8 +212,6 @@ def _record_repeats(
     draft: Draft,
     anomalies: set[str | None],
     evidence: SpeechEvidence | None,
-    max_qty: int,
-    master: dict[str, Sku],
 ) -> Draft:
     previous = draft.validation
     if not evidence or not evidence.turn_id or not evidence.transcript or not previous:
@@ -226,16 +226,8 @@ def _record_repeats(
         if line.sku_id in asked & anomalies
         and (original := draft.qty_evidence[line.sku_id].turn_id)
         and original != evidence.turn_id
-        and heard_quantity(evidence.transcript, line.qty, max_qty)
+        and evidence.quantity_for(line.sku_id) == line.qty
     }
-    if len(repeated) > 1:
-        repeated = {
-            sku_id
-            for sku_id in repeated
-            if spoken_alias(evidence.transcript, master[sku_id].name, master[sku_id].aliases)
-        }
-        if len(repeated) != 1:
-            return draft
     return replace(
         draft,
         repeated_anomalies=draft.repeated_anomalies | repeated,

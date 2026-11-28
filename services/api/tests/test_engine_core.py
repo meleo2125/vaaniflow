@@ -131,10 +131,15 @@ def propose(
     lines: list[tuple[str, int]],
     transcript: str = "",
     snr: float = 15,
+    observed: dict[str, int] | None = None,
 ) -> None:
     result = engine.upsert_draft(
         {"customer_id": customer, "lines": [{"sku_id": sku, "qty": qty} for sku, qty in lines]},
-        evidence=SpeechEvidence(transcript or None, snr),
+        evidence=SpeechEvidence(
+            transcript or None,
+            snr,
+            quantities=observed if observed is not None else (dict(lines) if transcript else {}),
+        ),
     )
     assert result.ok
 
@@ -145,7 +150,7 @@ def golden_path(engine: OrderEngine) -> None:
     )
     changed = engine.edit_draft_line(
         {"sku_id": ATTA, "qty": 25},
-        evidence=SpeechEvidence("nahi, atta pachchis bag", 15),
+        evidence=SpeechEvidence("nahi, atta pachchis bag", 15, quantities={ATTA: 25}),
     )
     assert changed.ok and changed.data.total == 12_900
     result = engine.validate_draft()
@@ -211,7 +216,7 @@ def u14(engine: OrderEngine, erp: FixtureErp) -> None:
 def u15(engine: OrderEngine) -> None:
     result = engine.upsert_draft(
         {"customer_id": "C-001", "lines": [{"sku_id": ATTA, "qty": 100}]},
-        evidence=SpeechEvidence("Sharma ji 100 bag atta", 15, "turn-1"),
+        evidence=SpeechEvidence("Sharma ji 100 bag atta", 15, "turn-1", {ATTA: 100}),
     )
     assert result.ok
     result = engine.validate_draft()
@@ -221,19 +226,24 @@ def u15(engine: OrderEngine) -> None:
         slot.slot == "qty" and slot.sku_id == ATTA for slot in result.data.low_confidence_slots
     )
     assert result.data.next == "Re-ask only the listed slots before proceeding."
-    same_turn = engine.validate_draft(evidence=SpeechEvidence("100 bag atta", 15, "turn-1"))
+    same_turn = engine.validate_draft(
+        evidence=SpeechEvidence("100 bag atta", 15, "turn-1", {ATTA: 100}),
+    )
     assert same_turn.ok and same_turn.data.low_confidence_slots
-    repeat = engine.validate_draft(evidence=SpeechEvidence("100 bag atta", 15, "turn-2"))
+    repeat = engine.validate_draft(
+        evidence=SpeechEvidence("100 bag atta", 15, "turn-2", {ATTA: 100}),
+    )
     assert repeat.ok and repeat.data.requires_approval and not repeat.data.low_confidence_slots
 
 
 def u16(engine: OrderEngine, erp: FixtureErp) -> None:
     erp.documents["orders"]["A-1000"]["created_at"] = NOW - timedelta(minutes=6)
     erp.documents["orders"]["A-1000"]["status"] = "pending_approval"
-    propose(engine, "C-001", [(PARLE, 2), (ATTA, 5)])
+    propose(engine, "C-001", [(PARLE, 2), (ATTA, 5)], "Sharma ji 2 case Parle-G and 5 bag atta")
     result = engine.validate_draft()
     assert result.ok and result.data.requires_approval
     assert ("DUPLICATE_SUSPECTED", "T2") in [(i.code, i.tier) for i in result.data.issues]
+    assert result.data.next is not None and "QTY_ANOMALY" in result.data.next
     erp.documents["orders"]["A-1000"]["created_at"] = NOW - timedelta(minutes=31)
     expired = engine.validate_draft()
     assert expired.ok and all(issue.code != "DUPLICATE_SUSPECTED" for issue in expired.data.issues)
@@ -255,11 +265,19 @@ def u17(engine: OrderEngine, erp: FixtureErp) -> None:
 
 
 def u18(engine: OrderEngine) -> None:
-    propose(engine, "C-001", [(ATTA, 25)], "Sharma ji pachaas bag atta", snr=10)
+    propose(
+        engine, "C-001", [(ATTA, 25)], "Sharma ji pachaas bag atta", snr=10, observed={ATTA: 50}
+    )
     result = engine.validate_draft()
     assert result.ok
     slot = next(s for s in result.data.low_confidence_slots if s.slot == "qty")
     assert slot.sku_id == ATTA and slot.confidence < 0.70
+    propose(engine, "C-001", [(ATTA, 25)], "Sharma ji 25 bag atta", observed={})
+    unchecked = engine.validate_draft()
+    assert unchecked.ok
+    assert any(s.slot == "qty" and s.confidence == 0.0 for s in unchecked.data.low_confidence_slots)
+    missing = engine.upsert_draft({"customer_id": "C-001", "lines": [{"sku_id": ATTA}]})
+    assert not missing.ok and missing.data.missing_quantity_sku_ids == [ATTA]
 
 
 def u19(engine: OrderEngine) -> None:

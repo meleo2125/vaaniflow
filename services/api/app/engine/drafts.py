@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -9,17 +10,22 @@ from functools import wraps
 from time import monotonic
 from typing import Concatenate
 
+from firebase_admin.firestore import Client
 from pydantic import ValidationError
 
 from app.connectors.firestore import ErpConnector
 from app.engine.catalog import Customer, Sku
+from app.engine.commit import commit_order
 from app.engine.confidence import SpeechEvidence
 from app.engine.matching import ambiguous, rank_customers, rank_skus, spoken_alias
 from app.engine.policy import OrderPolicy
 from app.engine.trace import TraceActor, TraceKind, TraceStatus, emit
+from app.engine.undo import commit_undo
 from app.engine.validate import OrderValidationData, evaluate_draft
 from app.packs import ActionPack
 from app.tool_models import (
+    ConfirmOrderData,
+    ConfirmOrderInput,
     CustomerMatch,
     DraftData,
     EditDraftLineInput,
@@ -27,10 +33,13 @@ from app.tool_models import (
     FindSkuData,
     OpenToolData,
     OrderLine,
+    ReadbackData,
     SkuMatch,
     ToolFailure,
     ToolResult,
     ToolSuccess,
+    UndoOrderData,
+    UndoOrderInput,
     UpsertDraftInput,
 )
 
@@ -38,6 +47,25 @@ type TraceSink = Callable[
     [str, TraceKind, TraceActor, str, TraceStatus, int, dict[str, object]], str
 ]
 NO_SPEECH = SpeechEvidence()
+logger = logging.getLogger(__name__)
+
+_CONFIRM_ERRORS = {
+    "READBACK_REQUIRED": ("The current draft needs a read-back.", "Call readback first"),
+    "NO_USER_CONFIRMATION": (
+        "There is no later rep confirmation.",
+        "Ask 'Confirm karun?' and wait",
+    ),
+    "APPROVAL_PENDING": ("Owner approval is required.", "Wait for owner approval."),
+    "OUT_OF_STOCK": ("Available stock has changed.", "Validate the draft again."),
+    "CUSTOMER_ON_HOLD": ("The retailer is on hold.", None),
+    "SKU_DISCONTINUED": ("An item is discontinued.", None),
+    "NOT_FOUND": ("The customer or an item could not be found.", None),
+    "INVALID_STATE": (
+        "This draft cannot be confirmed.",
+        "Check the current order or draft status.",
+    ),
+    "INTERNAL_ERROR": ("The order could not be verified.", None),
+}
 
 
 def _failure(code: str, message: str, hint: str | None = None) -> ToolFailure:
@@ -113,6 +141,9 @@ class OrderEngine:
         route: int | None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         emit_trace: TraceSink = emit,
+        firestore: Client | None = None,
+        rep_id: str | None = None,
+        on_order_change: Callable[[str, str], None] | None = None,
     ) -> None:
         self.erp = erp
         self.pack = pack
@@ -121,8 +152,12 @@ class OrderEngine:
         self.route = route
         self.clock = clock
         self.emit_trace = emit_trace
+        self.firestore = firestore
+        self.rep_id = rep_id
+        self.on_order_change = on_order_change
         self.policy = OrderPolicy(pack)
         self.draft: Draft | None = None
+        self.last_user_turn: tuple[datetime, str] | None = None
 
     @_traced
     def find_customer(self, query: str) -> ToolResult[FindCustomerData]:
@@ -200,6 +235,26 @@ class OrderEngine:
         try:
             args = UpsertDraftInput.model_validate(proposal)
         except ValidationError:
+            raw_lines = proposal.get("lines") if isinstance(proposal, dict) else None
+            if isinstance(raw_lines, list):
+                missing = [
+                    row["sku_id"]
+                    for row in raw_lines
+                    if isinstance(row, dict)
+                    and row.get("qty") is None
+                    and isinstance(row.get("sku_id"), str)
+                    and self.erp.get_sku(row["sku_id"])
+                ]
+                if missing:
+                    return ToolFailure(
+                        ok=False,
+                        code="INVALID_STATE",
+                        message="A line is missing its quantity.",
+                        data=OpenToolData(
+                            missing_quantity_sku_ids=list(dict.fromkeys(missing)),
+                            next="Ask the rep for the quantity of each listed item.",
+                        ),
+                    )
             return _failure("INVALID_STATE", "Use a customer ID, product IDs and whole quantities.")
         ids = {line.sku_id for line in args.lines}
         if len(ids) != len(args.lines):
@@ -240,6 +295,12 @@ class OrderEngine:
         try:
             args = EditDraftLineInput.model_validate(proposal)
         except ValidationError:
+            if isinstance(proposal, dict) and proposal.get("qty") is None:
+                return _failure(
+                    "INVALID_STATE",
+                    "The edited line is missing its quantity.",
+                    "Ask the rep for the quantity of the item being edited.",
+                )
             return _failure("INVALID_STATE", "Use a product ID and a whole quantity.")
         if args.qty > self.policy.max_qty:
             return _failure("INVALID_STATE", "A quantity exceeds the pack's per-line limit.")
@@ -299,6 +360,127 @@ class OrderEngine:
         return ToolSuccess[OrderValidationData](
             ok=True, code="OK", message="Draft checked.", data=data
         )
+
+    def record_user_turn(self, final_transcript: str) -> None:
+        """Record a final input turn from the trusted session, outside model tool calls."""
+        self.last_user_turn = (self.clock(), final_transcript.strip())
+
+    @_traced
+    def readback(self) -> ToolResult[ReadbackData]:
+        draft = self.draft
+        if draft is None or draft.validation is None or draft.validation.blocked:
+            return _failure("INVALID_STATE", "Validate an eligible draft before read-back.")
+        if draft.validation.low_confidence_slots:
+            return _failure(
+                "INVALID_STATE",
+                "Some slots need clarification.",
+                "Re-ask the flagged slots first.",
+            )
+        if draft.validation.requires_approval:
+            return _failure("APPROVAL_PENDING", *_CONFIRM_ERRORS["APPROVAL_PENDING"])
+        customer = self.erp.get_customer(draft.customer_id)
+        if customer is None:
+            return _failure("NOT_FOUND", "The draft customer could not be found.")
+        name = Customer.model_validate(customer).name
+        items = ", ".join(f"{line.qty} {line.unit} {line.name}" for line in draft.lines)
+        self.draft = replace(draft, readback_version=draft.version, readback_at=self.clock())
+        return ToolSuccess[ReadbackData](
+            ok=True,
+            code="OK",
+            message="Read the draft back to the rep.",
+            data=ReadbackData(
+                draft_id=draft.id,
+                version=draft.version,
+                speak=f"{name}: {items}, total Rs {draft.total:,}.",
+                next="Speak the read-back, ask 'Confirm karun?' and wait for the rep.",
+            ),
+        )
+
+    @_traced
+    def confirm_order(self, proposal: dict[str, object]) -> ToolResult[ConfirmOrderData]:
+        try:
+            args = ConfirmOrderInput.model_validate(proposal)
+        except ValidationError:
+            return _failure("INVALID_STATE", "Use a boolean confirmation.")
+        draft = self.draft
+        if draft is None:
+            return _failure("READBACK_REQUIRED", *_CONFIRM_ERRORS["READBACK_REQUIRED"])
+        if self.firestore is None or self.rep_id is None:
+            return _failure("INTERNAL_ERROR", "Order storage is unavailable.")
+        start = monotonic()
+        code, data = commit_order(
+            self.firestore,
+            draft,
+            self.policy,
+            session_id=self.session_id,
+            rep_id=self.rep_id,
+            now=self.clock(),
+            rep_confirmed=args.rep_confirmed,
+            last_user_turn=self.last_user_turn,
+        )
+        if data is None:
+            if (
+                code == "READBACK_REQUIRED"
+                and draft.readback_version == draft.version
+                and draft.readback_at is not None
+            ):
+                return _failure(
+                    code,
+                    "The order details changed.",
+                    "Validate the draft again, then call readback.",
+                )
+            return _failure(code, *_CONFIRM_ERRORS[code])
+        if code == "OK":
+            self._order_changed("confirm_order", data.order_id, data.status, start)
+        return ToolSuccess[ConfirmOrderData](
+            ok=True,
+            code=code,
+            message="The order is confirmed.",
+            data=data,
+        )
+
+    @_traced
+    def undo_order(self, proposal: dict[str, object]) -> ToolResult[UndoOrderData]:
+        try:
+            args = UndoOrderInput.model_validate(proposal)
+        except ValidationError:
+            return _failure("INVALID_STATE", "Use an order ID or omit it.")
+        if self.firestore is None:
+            return _failure("INTERNAL_ERROR", "Order storage is unavailable.")
+        start = monotonic()
+        code, data = commit_undo(
+            self.firestore,
+            order_id=args.order_id,
+            session_id=self.session_id,
+            now=self.clock(),
+        )
+        if data is None:
+            messages = {
+                "NOT_FOUND": "The order or its records could not be found.",
+                "UNDO_NOT_ALLOWED": "This order cannot be undone.",
+                "INTERNAL_ERROR": "The reversal could not be verified.",
+            }
+            return _failure(code, messages[code])
+        self._order_changed("undo_order", data.order_id, data.status, start)
+        return ToolSuccess[UndoOrderData](
+            ok=True, code="OK", message="The order was undone.", data=data
+        )
+
+    def _order_changed(self, tool: str, order_id: str, status: str, start: float) -> None:
+        self.emit_trace(
+            self.session_id,
+            "commit",
+            "rule",
+            tool,
+            "ok",
+            int((monotonic() - start) * 1000),
+            {"order_id": order_id, "status": status},
+        )
+        if self.on_order_change is not None:
+            try:
+                self.on_order_change(order_id, status)
+            except Exception as error:
+                logger.warning("Order publisher failed for %s (%s)", order_id, type(error).__name__)
 
     @staticmethod
     def _draft_result(draft: Draft) -> ToolSuccess[DraftData]:

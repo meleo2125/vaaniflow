@@ -67,3 +67,7 @@
 - OQ-3 What Gemini Enterprise access is provisioned after shortlisting, and can the team deploy and register the Ops agent there? **Owner C (cloud deployment). Check on 4 Dec 2026 and follow up when shortlist access instructions arrive.**
 
 - OQ-4 Do all three members meet the official company-domain email requirement, and what evidence will the organisers accept? **Owner A (team follow-up). Target 2 Dec 2026, before the idea deck deadline.**
+
+- OQ-9 Which stored state distinguishes dispatch from delivery assignment for the D-13 undo restriction? WP-2.2 requires a confirmed order with a posted debit and blocks a recorded delivery. The frozen schema has no separate dispatch marker.
+
+- OQ-10 What should `confirm_order` return when its original idempotency key points to an order that has since changed status? The frozen success payload supports only `confirmed`. WP-2.2 reports `INVALID_STATE` for a replay whose current order is no longer confirmed and preserves the original idempotency record.

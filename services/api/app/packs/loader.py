@@ -45,6 +45,10 @@ class ConfidencePolicy(PackModel):
     read_back_always: bool
 
 
+class MatchingPolicy(PackModel):
+    fuzzy_score_cutoff: float = Field(ge=0.0, lt=1.0)
+
+
 class ApprovalPolicy(PackModel):
     approver: str
     channel: str
@@ -66,6 +70,7 @@ class ActionPack(PackModel):
     system_of_record: str
     tools_ref: str
     tools: dict[str, ToolDeclaration]
+    matching: MatchingPolicy | None = None
     lexicon: dict[str, dict[str, list[str] | int]]
     validation_rules: list[PolicyRule]
     confidence: ConfidencePolicy
