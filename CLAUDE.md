@@ -72,12 +72,19 @@ scripts/         replay.py (feed WAV into the gateway), seed.py, noise_mix.py
 Timebox a blocker to 90 minutes. Then use the documented fallback in `docs/PLAN.md` (each spike and risky package lists one) and record the decision in `docs/DECISIONS.md`.
 Never silently expand scope. The cut list in `docs/PRD.md` is binding.
 
-## Commands (fill exact versions after scaffold)
+## Commands (verified working on 28 Nov 2026)
+Pinned: Python 3.12, uv 0.13.10, ruff 0.17.6 (also installed as a uv tool), Node 24.18.0, npm 11.16.0.
+API (`services/api/uv.lock`): fastapi 0.165.0, uvicorn 0.54.0, google-adk 2.15.1, google-genai 2.34.0, firebase-admin 7.8.0, httpx 0.28.1, rapidfuzz 3.14.6, pydantic 2.14.4, pydantic-settings 2.16.3, pyyaml 6.0.4, pytest 9.2.0, pytest-asyncio 1.5.0.
+Web (`apps/web/package-lock.json`): react 19.3.1, react-dom 19.3.1, react-router-dom 7.18.7, vite 8.4.0, typescript 7.0.2.
 ```
-cd services/api && uv sync && uv run uvicorn app.main:app --reload --port 8080
+cd services/api && uv sync                                   # install deps
+cd services/api && uv run uvicorn app.main:app --reload --port 8080   # GET http://localhost:8080/health -> {"status":"ok"}
 cd services/api && uv run pytest
+cd services/api && uv run ruff check . && uv run ruff format --check .
 cd apps/web && npm install && npm run dev      # http://localhost:5173/rep  /trace  /erp
+cd apps/web && npm run build                   # tsc -b && vite build
 firebase emulators:start --only firestore      # local Firestore, see docs/SETUP.md
-uv run python scripts/seed.py --reset          # load synthetic data
-uv run python scripts/replay.py tests/audio/order_01.wav --noise assets/noise/bazaar.wav --snr 10
+cd services/api && uv run python ../../scripts/seed.py --reset    # stub: prints "not implemented" until WP-1.1
+cd services/api && uv run python ../../scripts/replay.py tests/audio/order_01.wav --noise assets/noise/bazaar.wav --snr 10   # stub until WP-5.3
 ```
+Scripts run from `services/api` so they use its virtualenv. Copy `.env.example` to `.env` once (git-ignored).
