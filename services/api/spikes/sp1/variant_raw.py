@@ -105,6 +105,7 @@ async def _pump_out(s: Any, b: Bridge, state: dict[str, Any]) -> None:
                 await s.send_tool_response(function_responses=responses)
             if msg.usage_metadata:
                 u = msg.usage_metadata
+                log("usage_msg", **u.model_dump(exclude_none=True, mode="json"))
                 b.add_usage(u.prompt_token_count, u.response_token_count, u.total_token_count)
                 await b.emit(type="usage", **b.usage)
             if msg.session_resumption_update:

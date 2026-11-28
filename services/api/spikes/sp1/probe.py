@@ -143,9 +143,31 @@ async def run_turn(ws: Any, t: Turn, pcm: bytes, *, barge: bytes | None = None) 
     }
 
 
+async def text_turn(ws: Any, t: Turn, text: str) -> None:
+    t.first_audio_local, t.flush_t, t.audio_bytes, t.events = None, None, 0, []
+    await ws.send(json.dumps({"type": "text", "text": text}))
+    started = time.time()
+    while time.time() - started < 25:
+        await asyncio.sleep(0.1)
+        if t.first_audio_local and time.time() * 1000 - t.last_audio_t > 2500:
+            break
+    agent = "".join(e["text"] for e in t.events if e["type"] == "transcript.agent")
+    print(
+        json.dumps(
+            {
+                "text": text,
+                "agent": agent,
+                "audio_bytes": t.audio_bytes,
+                "errors": [e for e in t.events if e["type"] == "error"],
+            },
+            ensure_ascii=False,
+        )
+    )
+
+
 async def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["latency", "numbers", "parallel", "barge"])
+    ap.add_argument("mode", choices=["latency", "numbers", "parallel", "barge", "resume", "limit"])
     ap.add_argument("--url", default="ws://localhost:8090/ws")
     args = ap.parse_args()
 
@@ -179,12 +201,34 @@ async def main() -> None:
             p = "Gupta ji ka credit kitna hai aur Parle-G ka rate kya hai"
             r = await run_turn(ws, t, make_audio(p))
             print(json.dumps({"say": p, **r}, ensure_ascii=False))
+        elif args.mode == "resume":
+            await text_turn(ws, t, "Sharma ji ke yahan atta likhna hai")
+            await asyncio.sleep(3)  # let a session_resumption_update with a handle arrive
+            await ws.send(json.dumps({"type": "resume"}))
+            await asyncio.sleep(5)
+            print("after resume, events:", [e["type"] for e in t.events[-4:]], flush=True)
+            await text_turn(ws, t, "Maine abhi kaunse retailer ka naam liya tha?")
+        elif args.mode == "limit":
+            begin = time.time()
+            silence = bytes(CHUNK * 2)
+            seen = 0
+            while time.time() - begin < 1500 and not rd.done():
+                await ws.send(silence)
+                await asyncio.sleep(0.04)
+                while seen < len(t.events):
+                    e = t.events[seen]
+                    seen += 1
+                    if e["type"] in ("error", "session.ready"):
+                        print(f"[{time.time() - begin:.0f}s] {e}", flush=True)
+            print(f"limit: ended after {time.time() - begin:.0f}s, reader_done={rd.done()}")
         else:
             r = await run_turn(
                 ws,
                 t,
-                make_audio("Sharma ji ke yahan atta kitna stock hai, poori detail se batao"),
-                barge=make_audio("Ruko ruko, nahi, pachaas bag likho"),
+                make_audio("Sharma ji ke yahan Parle-G ka stock batao"),  # cached from latency run
+                barge=make_audio(
+                    "Gupta ji ke yahan chawal chahiye"
+                ),  # cached, speaks over the reply
             )
             print(json.dumps(r, ensure_ascii=False))
         rd.cancel()
