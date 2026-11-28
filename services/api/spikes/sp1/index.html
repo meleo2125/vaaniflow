@@ -19,7 +19,8 @@
 <p>
   <button id="start">Start mic</button><button id="stop" disabled>Stop</button>
   <button id="resume" disabled>Test session resume (raw only)</button>
-  VAD threshold <input id="thr" type="range" min="0.005" max="0.1" step="0.005" value="0.02">
+  VAD min threshold <input id="thr" type="range" min="0.002" max="0.1" step="0.002" value="0.01">
+  <span id="vad" class="k">rms - / thr - / floor -</span>
   <span id="bar"><div id="lvl"></div></span> <span id="state" class="k">idle</span>
 </p>
 <p>Use headphones, otherwise the speaker triggers the interrupt detector.
@@ -82,9 +83,15 @@ function enqueue(buf) {
   sources.push(src); src.onended = () => { sources = sources.filter((x) => x !== src); };
 }
 
+let floor = 0.005, vadTick = 0;
 function onMic(rms, pcm) {
   $("lvl").style.width = Math.min(100, rms * 800) + "%";
-  const thr = parseFloat($("thr").value), now = Date.now(), voiced = rms > thr;
+  // adaptive noise floor: follows quiet moments down fast, drifts up slowly
+  floor = rms < floor ? rms : floor + (rms - floor) * 0.003;
+  const thr = Math.max(parseFloat($("thr").value), floor * 2.5);
+  const now = Date.now(), voiced = rms > thr;
+  if (++vadTick % 5 === 0) $("vad").textContent =
+    `rms ${rms.toFixed(3)} / thr ${thr.toFixed(3)} / floor ${floor.toFixed(3)} ${speaking ? "[speech]" : ""}`;
   if (voiced) {
     lastVoiced = now;
     if (!speaking) { speaking = true; voicedSince = performance.now();
