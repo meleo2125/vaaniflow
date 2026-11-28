@@ -5,10 +5,15 @@ set -u
 cd "$(dirname "$0")/.."
 
 echo "== 1. Plugins from the official marketplace (project scope, recorded in .claude/settings.json)"
-claude plugin marketplace add anthropics/claude-plugins-official 2>/dev/null || true
-for p in pyright-lsp typescript-lsp context7 security-guidance commit-commands frontend-design feature-dev; do
-  claude plugin install "$p@claude-plugins-official" --scope project || echo "!! could not install $p (open /plugin and check Errors tab)"
-done
+if command -v claude >/dev/null 2>&1; then
+  claude plugin marketplace add anthropics/claude-plugins-official 2>/dev/null || true
+  for p in pyright-lsp typescript-lsp context7 security-guidance commit-commands frontend-design feature-dev; do
+    claude plugin install "$p@claude-plugins-official" --scope project || echo "!! could not install $p (open /plugin and check Errors tab)"
+  done
+else
+  echo "-- 'claude' CLI not on PATH: skipping plugin install."
+  echo "   Install the plugins from the desktop app instead (+ > Add plugins): pyright-lsp typescript-lsp context7 security-guidance commit-commands frontend-design feature-dev"
+fi
 
 echo "== 2. Language server binaries (needed by the LSP plugins)"
 command -v pyright-langserver >/dev/null || npm install -g pyright
@@ -17,7 +22,6 @@ command -v typescript-language-server >/dev/null || npm install -g typescript-la
 echo "== 3. Google skills for Claude Code (installed into .claude/skills of this project)"
 npx -y skills add google-gemini/gemini-skills --skill gemini-live-api-dev --agent claude-code -y || echo "!! gemini-live-api-dev failed"
 npx -y skills add google-gemini/gemini-skills --skill gemini-api-dev --agent claude-code -y || echo "!! gemini-api-dev failed"
-npx -y skills add google/adk-docs --agent claude-code -y || echo "!! adk-docs skills failed"
 
 echo "== 4. ADK docs MCP server (also declared in .mcp.json; approve it on first run)"
 echo "   Claude Code will ask to approve the project MCP server from .mcp.json."
