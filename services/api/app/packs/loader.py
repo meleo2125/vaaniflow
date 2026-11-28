@@ -1,0 +1,96 @@
+"""Load action pack metadata and resolve tool declarations from the frozen contract."""
+
+import json
+import re
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+
+from app.tool_models import TOOL_MODELS, ToolInput
+
+ROOT = Path(__file__).resolve().parents[4]
+
+
+class PackModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class ToolDeclaration(PackModel):
+    name: str
+    description: str
+    parameters: dict[str, object]
+    returns: dict[str, object] | None = None
+
+    @property
+    def input_model(self) -> type[ToolInput]:
+        return TOOL_MODELS[self.name][0]
+
+    @property
+    def result_type(self) -> object:
+        return TOOL_MODELS[self.name][1]
+
+
+class PolicyRule(PackModel):
+    id: str
+    tier: Literal["T0", "T1", "T2", "T3"]
+    check: str
+    params: dict[str, int] = Field(default_factory=dict)
+
+
+class ConfidencePolicy(PackModel):
+    weights: dict[str, float]
+    reask_below: float
+    read_back_always: bool
+
+
+class ApprovalPolicy(PackModel):
+    approver: str
+    channel: str
+    timeout_minutes: int
+    on_timeout: str
+
+
+class PackUi(PackModel):
+    rep_screen_title: str
+    draft_labels: dict[str, str]
+    erp_pages: list[str]
+
+
+class ActionPack(PackModel):
+    id: str
+    version: int
+    persona: str
+    languages: list[str]
+    system_of_record: str
+    tools_ref: str
+    tools: dict[str, ToolDeclaration]
+    lexicon: dict[str, dict[str, list[str] | int]]
+    validation_rules: list[PolicyRule]
+    confidence: ConfidencePolicy
+    approval: ApprovalPolicy
+    ui: PackUi
+    prompt_fragments: dict[str, str]
+
+
+def load_pack(pack_id: str) -> ActionPack:
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", pack_id):
+        raise ValueError(f"Unknown action pack: {pack_id}")
+    file = ROOT / "packs" / pack_id / "pack.yaml"
+    if not file.is_file():
+        raise ValueError(f"Unknown action pack: {pack_id}")
+
+    raw = yaml.safe_load(file.read_text(encoding="utf-8"))
+    tools_ref = f"contracts/tools.json#/packs/{pack_id}"
+    if not isinstance(raw, dict) or raw.get("id") != pack_id or raw.get("tools_ref") != tools_ref:
+        raise ValueError(f"Invalid id or tools_ref in action pack: {pack_id}")
+
+    contract = json.loads((ROOT / "contracts" / "tools.json").read_text(encoding="utf-8"))
+    declarations = TypeAdapter(list[ToolDeclaration]).validate_python(
+        contract["packs"][pack_id]["tools"]
+    )
+    tools = {tool.name: tool for tool in declarations}
+    if len(tools) != len(declarations) or tools.keys() - TOOL_MODELS.keys():
+        raise ValueError(f"Duplicate or unregistered tools in action pack: {pack_id}")
+    return ActionPack.model_validate({**raw, "tools": tools})
