@@ -3,9 +3,9 @@
 Do these once. Items marked **(human)** need a person with an account. Everything else Claude Code can do. Check the official docs for current version numbers and console labels, they change.
 
 ## 0. Accounts and eligibility (human)
-- Hack2skill dashboard: team registered, idea PPT uploaded during Submission Hours (6-9 PM IST) before the giveaway cutoff in the organiser email.
-- Credits: follow the organiser instructions. Confirm in writing: personal vs work email eligibility, what "Gemini Enterprise" means for judging, credit scope (see `docs/DECISIONS.md` D-11 and OQ-1).
-- GCP project with billing (or credits applied). One project for the team. Add all three members as Editor.
+- Hack2skill dashboard: register the team and upload the idea deck by 3 Dec 2026, 11:59 PM IST (D-56).
+- Eligibility requires working professionals with an official company-domain email and a LinkedIn URL. Confirmation for all three members is pending (OQ-4).
+- Use the team's free-trial Google Cloud project in section 6 until the organisers provision Gemini Enterprise and the $100 credits after shortlisting (D-56, OQ-3).
 - Meta developer account (for WhatsApp Cloud API), one person is enough.
 
 ## 1. Tools (laptop)
@@ -16,8 +16,8 @@ Run `git config core.hooksPath .githooks` once per clone from the repository roo
 ```
 # Gemini
 LIVE_MODEL=                      # decided in spike SP1 (e.g. a Live native-audio model id)
-TEXT_MODEL=                      # optional, for the Ops agent / non-live calls
-GOOGLE_GENAI_USE_VERTEXAI=FALSE  # FALSE = AI Studio (dev), TRUE = Google Cloud (Agent Platform)
+TEXT_MODEL=                      # model for the Ops agent / non-live calls
+GOOGLE_GENAI_USE_VERTEXAI=FALSE  # FALSE = Gemini Developer API, TRUE = Vertex AI
 GOOGLE_API_KEY=                  # only when VERTEXAI=FALSE
 GOOGLE_CLOUD_PROJECT=            # only when VERTEXAI=TRUE
 GOOGLE_CLOUD_LOCATION=           # region supported for the Live model (check in SP1)
@@ -49,9 +49,8 @@ cloudflared tunnel --url http://localhost:8080       # prints https://xxxx.trycl
 Mic access in the browser requires HTTPS or `localhost`. For a phone test use the tunnel or the Cloud Run URL.
 
 ## 4. Gemini access
-- **Dev:** AI Studio API key in `GOOGLE_API_KEY`, `GOOGLE_GENAI_USE_VERTEXAI=FALSE`.
-- **Demo/cloud:** `GOOGLE_GENAI_USE_VERTEXAI=TRUE`, enable the Vertex AI / Agent Platform API, `gcloud auth application-default login` locally, Cloud Run service account gets `roles/aiplatform.user`.
-- Model ID and region: from SP1.
+- **Prototyping:** Gemini API in Google AI Studio is allowed with ADK (D-56). Set `GOOGLE_GENAI_USE_VERTEXAI=FALSE` and provide `GOOGLE_API_KEY` through the environment.
+- **Cloud:** SP3 verified the Gemini Developer API from Cloud Run using a free-tier key from Secret Manager (D-45). The final deployment and demo must run on Google Cloud (D-56). Select the model and backend through environment variables. Verify Vertex AI access and model availability before switching to it.
 
 ## 5. WhatsApp Cloud API (D-06)
 1. (human) developers.facebook.com -> Create App -> type Business -> add the WhatsApp product. You get a **test phone number** and a temporary access token (expires in about 24 hours; for a longer one create a System User token, see Meta docs).
@@ -60,27 +59,21 @@ Mic access in the browser requires HTTPS or `localhost`. For a phone test use th
 4. Webhook: Configuration -> Callback URL = `<PUBLIC_BASE_URL>/webhooks/whatsapp`, Verify token = `WA_VERIFY_TOKEN`, subscribe to the `messages` field. The backend answers the `hub.challenge` handshake (`GET`) and validates `X-Hub-Signature-256` (HMAC SHA-256 with the app secret) on every `POST`.
 5. **24-hour service window trick:** free-form and interactive messages are allowed only within 24 hours after the recipient last messaged the number. Before each recording or demo, send "hi" **from the owner's phone and the retailer's phone to the test number**. Then buttons and Hindi confirmations work without a template.
 6. Interactive reply buttons: message type `interactive`, `interactive.type = "button"`, up to three `reply` buttons (title max 20 characters). Button ids: `approve:AP-0007`, `reject:AP-0007`. The webhook gets `messages[].interactive.button_reply.id`.
-7. Test: `scripts/wa_test.py` sends a button message to `OWNER_WHATSAPP` and prints the reply from the webhook.
+7. Subscribe the app to the test sender's WhatsApp Business Account and confirm the app appears in the subscription readback (`/{WABA-ID}/subscribed_apps`). In SP2 real taps arrived only after the account-level subscription (D-35).
+8. Test with `scripts/wa_test.py`. Tap Approve on the verified owner's phone and confirm the real reply reaches the webhook.
 
 ## 6. Google Cloud deploy (WP-6.1)
-```
-gcloud config set project <PROJECT_ID>
-gcloud services enable run.googleapis.com firestore.googleapis.com secretmanager.googleapis.com aiplatform.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com
-gcloud firestore databases create --location=<region> --type=firestore-native
-# secrets
-printf '%s' "$VALUE" | gcloud secrets create WA_ACCESS_TOKEN --data-file=-   # repeat for each secret
-# deploy (Dockerfile in services/api)
-gcloud run deploy vaaniflow-api --source services/api --region <region> --allow-unauthenticated \
-  --set-env-vars GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=<PROJECT_ID>,GOOGLE_CLOUD_LOCATION=<loc> \
-  --set-secrets WA_ACCESS_TOKEN=WA_ACCESS_TOKEN:latest,WA_APP_SECRET=WA_APP_SECRET:latest,DEMO_TOKEN=DEMO_TOKEN:latest \
-  --timeout 3600 --session-affinity
-```
-Notes: WebSockets work on Cloud Run, set request timeout high (up to 60 minutes), enable session affinity, `min-instances=1` during recording to avoid cold starts. Web app: build `apps/web` and serve static files from FastAPI (simplest) or Firebase Hosting. Set Firestore security rules from `contracts/firestore_schema.md` and deploy with `firebase deploy --only firestore:rules`.
+
+- SP3 used the team's own project `gen-lang-client-0871814180` on a free-trial billing account. The five APIs enabled for the deployment were Cloud Run (`run.googleapis.com`), Firestore (`firestore.googleapis.com`), Secret Manager (`secretmanager.googleapis.com`), Cloud Build (`cloudbuild.googleapis.com`) and Artifact Registry (`artifactregistry.googleapis.com`).
+- The default Firestore database is in Native mode in `asia-south1` (Mumbai), the same region as the SP3 Cloud Run service. For cloud runs, comment out `FIRESTORE_EMULATOR_HOST` in any local environment file used to launch against cloud resources and leave it unset on Cloud Run.
+- Secret Manager supplied credentials to Cloud Run. Use `DEMO_TOKEN` to authenticate demo endpoints and keep its value out of deployed URLs. In SP3, `/health` was public and the echo, Live and Firestore probes required the demo token (D-41).
+- Keep project, region, model and backend settings env-driven so the move to the organisers' environment is a configuration change (D-56). The [SP3 runbook](../services/api/spikes/sp3/README.md) records the verified deployment steps for the spike.
+- For the prototype deployment, use a 60-minute Cloud Run request timeout and session affinity for WebSockets. Use one minimum instance during recording. Build `apps/web` and serve it with FastAPI or Firebase Hosting. Set Firestore security rules from `contracts/firestore_schema.md` and deploy with `firebase deploy --only firestore:rules`.
 
 ## 7. Tools Claude Code should install on first run
 `uv add fastapi uvicorn[standard] google-adk google-genai firebase-admin httpx rapidfuzz pydantic pydantic-settings pytest pytest-asyncio ruff pyyaml`
 `npm i react react-dom react-router-dom firebase` and dev: `vite typescript @types/react @types/react-dom`.
 Pin whatever versions resolve and record them in `CLAUDE.md` "Commands".
 
-## 8. Optional: Gemini Enterprise registration (S6, only after organiser confirmation)
-Requirements from Google's docs at the time of writing: an existing Gemini Enterprise app, Discovery Engine API enabled, a role that includes Discovery Engine Admin, and an ADK agent deployed to Agent Runtime. Re-read the current docs and follow them. Skip entirely if the organisers say it is not needed.
+## 8. Gemini Enterprise registration after shortlisting (S6)
+The read-only ADK Ops agent is a committed Google Cloud deliverable. Follow the organisers' provisioning instructions to verify app access and registration requirements after shortlisting (D-56, OQ-3).
