@@ -76,7 +76,7 @@ class Scenario:
 
 
 @pytest.fixture
-def scenario(monkeypatch: pytest.MonkeyPatch) -> Iterator[Scenario]:
+def scenario(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Iterator[Scenario]:
     try:
         with socket.create_connection(("127.0.0.1", 8081), timeout=1):
             pass
@@ -88,8 +88,29 @@ def scenario(monkeypatch: pytest.MonkeyPatch) -> Iterator[Scenario]:
     monkeypatch.setenv("GCP_PROJECT_ID", project)
     from app.engine import seed
 
-    documents = load_seed_documents(datetime.now(UTC))
+    now = datetime.now(UTC)
+    documents = load_seed_documents(now)
     documents["orders"]["A-1000"]["status"] = "delivered"
+    dispatched = getattr(request, "param", None)
+    if dispatched is not None:
+        order_id = "A-1001"
+        order = documents["orders"][order_id]
+        if dispatched:
+            order["dispatched_at"] = now
+        customer_id = order["customer_id"]
+        documents["customers"][customer_id]["outstanding"] += order["total"]
+        for line in order["lines"]:
+            documents["skus"][line["sku_id"]]["stock"] -= line["qty"]
+        documents["ledger"] = {
+            f"{order_id}-debit": {
+                "customer_id": customer_id,
+                "order_id": order_id,
+                "type": "debit",
+                "amount": order["total"],
+                "reason": "order",
+                "created_at": order["created_at"],
+            },
+        }
     with monkeypatch.context() as patch:
         patch.setattr(seed, "load_seed_documents", lambda now: documents)
         commit_seed(project)
@@ -98,6 +119,35 @@ def scenario(monkeypatch: pytest.MonkeyPatch) -> Iterator[Scenario]:
         yield Scenario(client, project)
     finally:
         client.close()
+
+
+@pytest.mark.parametrize(
+    ("scenario", "dispatched"),
+    [(True, True), (False, False)],
+    indirect=["scenario"],
+    ids=["dispatched", "not-dispatched"],
+)
+def test_undo_dispatch_timestamp(scenario: Scenario, dispatched: bool) -> None:
+    order_id = "A-1001"
+    before = {
+        name: scenario.records(name)
+        for name in ("orders", "customers", "skus", "ledger", "stock_movements")
+    }
+    order = before["orders"][order_id]
+    assert order["status"] == "confirmed"
+    assert ("dispatched_at" in order) == dispatched
+    result = scenario.engine.undo_order({"order_id": order_id})
+    if dispatched:
+        assert not result.ok and result.code == "UNDO_NOT_ALLOWED"
+        assert result.message == "This order has already been dispatched."
+        assert {name: scenario.records(name) for name in before} == before
+        assert scenario.events == []
+    else:
+        assert result.ok and result.data.status == "undone"
+        assert scenario.records("orders")[order_id]["status"] == "undone"
+        assert scenario.records("ledger")[f"{order_id}-reversal"]["reverses"] == f"{order_id}-debit"
+        assert scenario.records("customers")[order["customer_id"]]["outstanding"] == 33_600
+        assert scenario.events == [(order_id, "undone")]
 
 
 def test_u21_rejects_confirmation_without_readback(scenario: Scenario) -> None:

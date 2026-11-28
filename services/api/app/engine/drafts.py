@@ -21,7 +21,7 @@ from app.engine.disambiguation import Candidate, ResolutionContext, resolve_enti
 from app.engine.matching import spoken_alias
 from app.engine.policy import OrderPolicy
 from app.engine.trace import TraceActor, TraceKind, TraceStatus, emit
-from app.engine.undo import commit_undo
+from app.engine.undo import ALREADY_DISPATCHED, commit_undo
 from app.engine.validate import OrderValidationData, evaluate_draft
 from app.packs import ActionPack
 from app.tool_models import (
@@ -482,6 +482,8 @@ class OrderEngine:
             session_id=self.session_id,
             now=self.clock(),
         )
+        if code == ALREADY_DISPATCHED:
+            return _failure("UNDO_NOT_ALLOWED", "This order has already been dispatched.")
         if data is None:
             messages = {
                 "NOT_FOUND": "The order or its records could not be found.",

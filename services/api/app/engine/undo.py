@@ -8,6 +8,8 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from app.engine.catalog import Customer, Sku
 from app.tool_models import OrderLine, UndoOrderData
 
+ALREADY_DISPATCHED = "already_dispatched"
+
 
 def commit_undo(
     client: Client,
@@ -44,6 +46,8 @@ def _undo(transaction: Transaction, client: Client, order_id: str, now: datetime
     stored = order.get(transaction=transaction).to_dict()
     if stored is None:
         return "NOT_FOUND"
+    if "dispatched_at" in stored:
+        return ALREADY_DISPATCHED
     if stored["status"] != "confirmed":
         return "UNDO_NOT_ALLOWED"
     delivery = client.collection("deliveries").document(order_id).get(transaction=transaction)
