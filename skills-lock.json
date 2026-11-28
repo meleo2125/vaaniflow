@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "skills": {
+    "adk-bot-review": {
+      "source": "google/adk-docs",
+      "commit": "d03361c70b4768f0dbf14a199222aebea2516588",
+      "sourceType": "github",
+      "skillPath": ".agents/skills/adk-bot-review/SKILL.md",
+      "computedHash": "a56318224474405e85b0694b105621acd6718df840a9dc4357f7518222acb074"
+    },
+    "api-reference-audit": {
+      "source": "google/adk-docs",
+      "commit": "d03361c70b4768f0dbf14a199222aebea2516588",
+      "sourceType": "github",
+      "skillPath": ".agents/skills/api-reference-audit/SKILL.md",
+      "computedHash": "88bba2531dcbdb2a3185286630bf64097766059c0aeef58cca82b0d8215ea20a"
+    },
+    "gemini-api-dev": {
+      "source": "google-gemini/gemini-skills",
+      "commit": "c4d0c62c1240e08a90546186bf320600ab6a039a",
+      "sourceType": "github",
+      "skillPath": "skills/gemini-api-dev/SKILL.md",
+      "computedHash": "b3823bd7210e46d4528ca85ebc03326842a6df47ced9a856a1729639f9756c12"
+    },
+    "gemini-live-api-dev": {
+      "source": "google-gemini/gemini-skills",
+      "commit": "c4d0c62c1240e08a90546186bf320600ab6a039a",
+      "sourceType": "github",
+      "skillPath": "skills/gemini-live-api-dev/SKILL.md",
+      "computedHash": "d3a558b43681fd11798a25c63650368be6c2623d0aba6fabe7835483d092509b"
+    },
+    "integration-create": {
+      "source": "google/adk-docs",
+      "commit": "d03361c70b4768f0dbf14a199222aebea2516588",
+      "sourceType": "github",
+      "skillPath": ".agents/skills/integration-create/SKILL.md",
+      "computedHash": "45692f31a8717e5114cabab49baf3c450a0d6957fb9438d9602577feab59a5ff"
+    },
+    "integration-review": {
+      "source": "google/adk-docs",
+      "commit": "d03361c70b4768f0dbf14a199222aebea2516588",
+      "sourceType": "github",
+      "skillPath": ".agents/skills/integration-review/SKILL.md",
+      "computedHash": "4de34ba273438183f54c04fb31d911ace95463419bc5978e879ec88f03f0e803"
+    }
+  }
+}
