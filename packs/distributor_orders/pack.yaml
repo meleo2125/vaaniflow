@@ -10,6 +10,24 @@ tools_ref: contracts/tools.json#/packs/distributor_orders
 matching:
   fuzzy_score_cutoff: 0.0
 
+# Initial disambiguation settings to measure with the voice-test corpus (D-63).
+disambiguation:
+  customer:
+    weights: {text: 1.0, route: 0.02, history: 0.04, recency: 0.04, last_mentioned: 0.03}
+    proceed_margin: 0.10
+    yes_no_margin: 0.03
+    min_proceed_text: 0.90
+  sku:
+    weights: {text: 1.0, route: 0.0, history: 0.06, recency: 0.02, last_mentioned: 0.03}
+    proceed_margin: 0.10
+    yes_no_margin: 0.03
+    min_proceed_text: 0.90
+  pending_approval:
+    weights: {text: 1.0, route: 0.0, history: 0.01, recency: 0.05, last_mentioned: 0.03}
+    proceed_margin: 0.10
+    yes_no_margin: 0.03
+    min_proceed_text: 0.90
+
 lexicon:
   customers:
     # aliases are seeded in seed/customers.json; this list is only the phonetic-normalisation rules

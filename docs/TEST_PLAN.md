@@ -4,6 +4,20 @@ Three layers: unit tests on the engine (fast, no model), replay tests on the voi
 Numbers refer to `docs/SEED_DATA.md`. Run unit tests with `cd services/api && uv run pytest`.
 
 ## 1. Unit tests: engine (WP-2.1, 2.2, 4.1)
+
+### Entity resolution metrics (D-63)
+
+Label the intended entity ID for each customer, SKU, delivery and pending-approval lookup in the voice replay set. Include clear matches, near-duplicate names, missing signals and a usual-SKU case. Record the resolver decision and compare the final stored entity IDs with the labels. Report the raw numerator, denominator and rate overall and by entity type.
+
+| Metric | Numerator | Denominator |
+|---|---|---|
+| Clarification rate | Lookup attempts that return ask yes/no or ask for detail | All labelled lookup attempts |
+| Wrong-entity-committed rate | Committed entity selections that disagree with the intended ID | All labelled entity selections in committed transactions |
+
+Count each clarification attempt once. Exclude idempotent replays from the committed metric. Report the committed rate as unavailable when no transactions committed.
+
+### Engine cases
+
 | ID | Case | Expected |
 |---|---|---|
 | U-01 | find_customer "Sharma ji" on route 4 | C-001 top, needs_disambiguation false |

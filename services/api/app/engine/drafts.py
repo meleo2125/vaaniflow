@@ -17,7 +17,8 @@ from app.connectors.firestore import ErpConnector
 from app.engine.catalog import Customer, Sku
 from app.engine.commit import commit_order
 from app.engine.confidence import SpeechEvidence
-from app.engine.matching import ambiguous, rank_customers, rank_skus, spoken_alias
+from app.engine.disambiguation import Candidate, ResolutionContext, resolve_entity
+from app.engine.matching import spoken_alias
 from app.engine.policy import OrderPolicy
 from app.engine.trace import TraceActor, TraceKind, TraceStatus, emit
 from app.engine.undo import commit_undo
@@ -47,6 +48,7 @@ type TraceSink = Callable[
     [str, TraceKind, TraceActor, str, TraceStatus, int, dict[str, object]], str
 ]
 NO_SPEECH = SpeechEvidence()
+NO_RESOLUTION_CONTEXT = ResolutionContext()
 logger = logging.getLogger(__name__)
 
 _CONFIRM_ERRORS = {
@@ -160,69 +162,92 @@ class OrderEngine:
         self.last_user_turn: tuple[datetime, str] | None = None
 
     @_traced
-    def find_customer(self, query: str) -> ToolResult[FindCustomerData]:
+    def find_customer(
+        self,
+        query: str,
+        *,
+        context: ResolutionContext | None = None,
+    ) -> ToolResult[FindCustomerData]:
         if not isinstance(query, str):
             return _failure("INVALID_STATE", "Use a spoken retailer name.")
-        matches = rank_customers(self.pack, self.erp.list_customers(), query, self.route)
-        if not matches:
-            return _failure(
-                "NOT_FOUND", "No customer matches.", "Ask the rep for the retailer name."
-            )
-        needs_choice = ambiguous(matches)
+        catalog = self.erp.list_customers()
+        if context is None:
+            today = self.clock().date()
+            context = ResolutionContext(route=self.route, day=today, route_day=today)
+        resolution = resolve_entity(
+            self.pack,
+            "customer",
+            query,
+            [Candidate.from_catalog(record, "customer_id") for record in catalog],
+            context,
+        )
+        if not resolution.ranked:
+            return _failure("NOT_FOUND", "No customer matches.", resolution.next)
+        needs_choice = resolution.decision != "proceed"
         rows = [
             CustomerMatch.model_validate(
                 {
-                    "customer_id": match.record["customer_id"],
-                    "name": match.record["name"],
-                    "route": match.record["route"],
-                    "score": match.score,
+                    "customer_id": match.candidate.id,
+                    "name": match.candidate.name,
+                    "route": match.candidate.route,
+                    "score": match.text_score,
                     "on_route_today": match.on_route,
                 }
             )
-            for match in matches
+            for match in resolution.ranked
         ]
-        hint = (
-            "Ask which of the returned customer matches the rep meant."
-            if needs_choice
-            else "Proceed with the top match, do not ask which store"
-        )
         return ToolSuccess[FindCustomerData](
             ok=True,
             code="AMBIGUOUS" if needs_choice else "OK",
-            message="Multiple customers match." if needs_choice else "Customer found.",
-            data=FindCustomerData(matches=rows, needs_disambiguation=needs_choice, next=hint),
+            message="The retailer needs clarification." if needs_choice else "Customer found.",
+            data=FindCustomerData(
+                matches=rows,
+                needs_disambiguation=needs_choice,
+                next=resolution.next,
+            ),
         )
 
     @_traced
-    def find_sku(self, query: str) -> ToolResult[FindSkuData]:
+    def find_sku(
+        self,
+        query: str,
+        *,
+        context: ResolutionContext = NO_RESOLUTION_CONTEXT,
+    ) -> ToolResult[FindSkuData]:
         if not isinstance(query, str):
             return _failure("INVALID_STATE", "Use a spoken product name.")
-        matches = rank_skus(self.pack, self.erp.list_skus(), query)
-        if not matches:
-            return _failure("NOT_FOUND", "No product matches.", "Ask the rep for the product name.")
-        needs_choice = ambiguous(matches)
+        catalog = {record["sku_id"]: record for record in self.erp.list_skus()}
+        resolution = resolve_entity(
+            self.pack,
+            "sku",
+            query,
+            [Candidate.from_catalog(record, "sku_id") for record in catalog.values()],
+            context,
+        )
+        if not resolution.ranked:
+            return _failure("NOT_FOUND", "No product matches.", resolution.next)
+        needs_choice = resolution.decision != "proceed"
         rows = [
             SkuMatch.model_validate(
                 {
-                    "sku_id": match.record["sku_id"],
-                    "name": match.record["name"],
-                    "unit": match.record["unit"],
-                    "price": match.record["price"],
-                    "score": match.score,
+                    "sku_id": match.candidate.id,
+                    "name": match.candidate.name,
+                    "unit": catalog[match.candidate.id]["unit"],
+                    "price": catalog[match.candidate.id]["price"],
+                    "score": match.text_score,
                 }
             )
-            for match in matches
+            for match in resolution.ranked
         ]
-        hint = (
-            "Ask which of the returned product matches the rep meant."
-            if needs_choice
-            else "Proceed with the top product match."
-        )
         return ToolSuccess[FindSkuData](
             ok=True,
             code="AMBIGUOUS" if needs_choice else "OK",
-            message="Multiple products match." if needs_choice else "Product found.",
-            data=FindSkuData(matches=rows, needs_disambiguation=needs_choice, next=hint),
+            message="The product needs clarification." if needs_choice else "Product found.",
+            data=FindSkuData(
+                matches=rows,
+                needs_disambiguation=needs_choice,
+                next=resolution.next,
+            ),
         )
 
     @_traced

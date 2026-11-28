@@ -6,6 +6,16 @@ languages: [hi-en, en, ta-en]
 system_of_record: distroos
 tools_ref: contracts/tools.json#/packs/delivery_cod
 
+# Initial disambiguation settings to measure with the voice-test corpus (D-63).
+matching:
+  fuzzy_score_cutoff: 0.0
+disambiguation:
+  delivery:
+    weights: {text: 1.0, route: 0.0, history: 0.02, recency: 0.04, last_mentioned: 0.03}
+    proceed_margin: 0.10
+    yes_no_margin: 0.03
+    min_proceed_text: 0.90
+
 lexicon:
   exceptions:
     absent:  [absent, "dukan band", "koi nahi", closed, "கடை மூடி"]

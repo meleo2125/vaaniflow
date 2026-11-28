@@ -73,10 +73,6 @@ class Match:
     on_route: bool
 
 
-def ambiguous(matches: list[Match]) -> bool:
-    return len(matches) > 1 and matches[0].score - matches[1].score < MATCH_GAP
-
-
 def _forms(pack: ActionPack, words: tuple[str, ...], *, customer: bool) -> tuple[str, ...]:
     rules = pack.lexicon.get("customers", {}).get("normalise", [])
     if customer:
@@ -105,6 +101,7 @@ def _rank(
     *,
     customer: bool,
     route: int | None,
+    id_field: str,
 ) -> list[Match]:
     if not query:
         return []
@@ -136,7 +133,6 @@ def _rank(
             matches.append(
                 Match(record, score, exact, route is not None and record.get("route") == route)
             )
-    id_field = "customer_id" if customer else "sku_id"
     return sorted(
         matches,
         key=lambda match: (
@@ -149,20 +145,31 @@ def _rank(
 
 
 def rank_customers(
-    pack: ActionPack, records: list[Record], query: str, route: int | None
+    pack: ActionPack,
+    records: list[Record],
+    query: str,
+    route: int | None,
+    *,
+    id_field: str = "customer_id",
 ) -> list[Match]:
     words = tokens(query)
-    matches = _rank(pack, records, words, customer=True, route=route)
+    matches = _rank(pack, records, words, customer=True, route=route, id_field=id_field)
     rules = pack.lexicon.get("customers", {})
     if matches or "strip_honorifics" not in rules.get("normalise", []):
         return matches
     honorifics = {phonetic(word) for word in rules.get("honorifics", [])}
     stripped = tuple(word for word in words if phonetic(word) not in honorifics)
-    return _rank(pack, records, stripped, customer=True, route=route)
+    return _rank(pack, records, stripped, customer=True, route=route, id_field=id_field)
 
 
-def rank_skus(pack: ActionPack, records: list[Record], query: str) -> list[Match]:
-    return _rank(pack, records, tokens(query), customer=False, route=None)
+def rank_skus(
+    pack: ActionPack,
+    records: list[Record],
+    query: str,
+    *,
+    id_field: str = "sku_id",
+) -> list[Match]:
+    return _rank(pack, records, tokens(query), customer=False, route=None, id_field=id_field)
 
 
 def spoken_alias(transcript: str, name: str, aliases: list[str]) -> str | None:

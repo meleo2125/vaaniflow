@@ -7,6 +7,7 @@ import pytest
 from app.connectors.firestore import FirestoreConnector, Record
 from app.engine.approvals import owner_approval_reason
 from app.engine.confidence import SpeechEvidence
+from app.engine.disambiguation import ResolutionContext
 from app.engine.drafts import OrderEngine
 from app.engine.seed import commit_seed, load_seed_documents
 from app.packs import load_pack
@@ -74,7 +75,7 @@ def u01(engine: OrderEngine) -> None:
     result = engine.find_customer("Sharma ji")
     assert result.ok and result.data.matches[0].customer_id == "C-001"
     assert not result.data.needs_disambiguation
-    assert result.data.next == "Proceed with the top match, do not ask which store"
+    assert result.data.next == "Proceed with the top match and name the choice in the read-back."
 
 
 def u02(engine: OrderEngine) -> None:
@@ -113,6 +114,13 @@ def u06(engine: OrderEngine) -> None:
     sized = engine.find_sku("5 kilo atta")
     assert sized.ok and sized.data.matches[0].sku_id == "SKU-ATTA-5"
     assert not sized.data.needs_disambiguation
+    usual = engine.find_sku("SKU-ATTA-10", context=ResolutionContext(usual_quantities={ATTA: 18}))
+    assert (
+        usual.ok
+        and usual.data.next is not None
+        and "suggest the usual quantity of 18" in usual.data.next
+    )
+    assert engine.draft is None
 
 
 def u07(engine: OrderEngine) -> None:
