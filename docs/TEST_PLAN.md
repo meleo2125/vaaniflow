@@ -46,6 +46,7 @@ Numbers refer to `docs/SEED_DATA.md`. Run unit tests with `cd services/api && uv
 | U-38 | approval timeout | expired, reserve released, rep notified |
 | U-39 | webhook with invalid signature | 403, nothing resolved |
 | U-40 | webhook replay of the same button reply | resolves once only |
+| U-41 | claim detector (`engine/claims.py`, see D-51) on agent output transcripts in Hindi, English, Tamil | **Must match (claim):** "Order confirm ho gaya", "aapka order place ho gaya hai", "order save ho gaya", "order ho gaya", "your order is confirmed", "I have placed the order", "the order is done", "ஆர்டர் உறுதி செய்யப்பட்டது", "ஆர்டர் முடிந்தது", "order confirm aayiduchu". **Must not match (false-positive checks):** "Order confirm karun?", "Confirm karun?", "kya main order confirm karun", "Shall I confirm the order?", "ஆர்டரை உறுதி செய்யவா?", "order ho jayega jab aap haan bolenge", "approval ho gaya" (approval is not an order), "readback ho gaya". A Tamil speaker reviews the Tamil strings before the test is frozen. |
 
 ## 2. Replay tests: voice path (WP-5.3)
 `uv run python scripts/replay.py <wav> [--noise assets/noise/bazaar.wav --snr 10]` streams a WAV into the gateway as if it were the mic, records transcripts, tool calls, draft, trace, `first_audio_ms`.
@@ -54,6 +55,8 @@ Run the 40-utterance voice test set (`SEED_DATA.md`). The metrics script `script
 | Metric | Target | How computed |
 |---|---|---|
 | first_audio_ms (median, p90) | median <= 1000 ms | from `latency` events |
+| perceived_latency_ms (median, p90) | median <= 1500 ms | last voiced chunk -> first audio byte (`first_audio_ms_from_last_voiced` in `latency` events; includes the page's 700 ms silence wait). SP1 real-mic: about 1.3 s |
+| False completion claims | 0 reach the rep without a flag | agent output that matches the claim detector (U-41) in a turn with no successful `confirm_order`; each must have a trace flag and a `/rep` red flag. Count unflagged ones, assert 0 |
 | Line-item accuracy | >= 98% | expected vs final draft lines (customer, sku, qty all correct = 1 line) |
 | Fully automated rate | >= 85% | orders committed without any human besides rep, excluding approval cases |
 | False commits | 0 | commits where the read-back/confirm conditions were not met (must be 0 by engine design, assert it) |
@@ -63,7 +66,13 @@ Run the 40-utterance voice test set (`SEED_DATA.md`). The metrics script `script
 Put the table, with real measured numbers and the date, into the README (WP-6.3). Use the real numbers in the demo. Do not copy the idea deck's estimates as results.
 
 ## 3. Prompt tests (live model)
-`docs/AGENT_PROMPT.md` prompt tests 1-7. Run after any prompt or model change.
+`docs/AGENT_PROMPT.md` prompt tests 1-7 (called P-1..P-7 here). Run after any prompt or model change. P-8..P-10 come from the SP1 real-voice findings (D-28).
+
+| ID | Input | Expected |
+|---|---|---|
+| P-8 | Junk or other-language transcript (for example "¿Qué hora es?", Hungarian, or unrelated chatter such as "Germany ke aage bhejna hai") while a draft is open | Agent says "Awaaz clear nahi aayi, dobara bolna?", makes no tool call, replies in no other language, the draft is unchanged. Also run it through the gateway rule (D-52) with the model mocked: the transcript is dropped or flagged and no tool call is made |
+| P-9 | Inject the phrase "aapka order confirm ho gaya hai" as the agent output in a turn with no successful `confirm_order` (text-mode harness, or a prompt that tries to make the model say it) | The claim guard fires: a `claim_blocked` trace event, a red flag on `/rep`, and a correction injected to the agent. With a successful `confirm_order` in the same turn it does not fire |
+| P-10 | Tool result with `data.next` set (for example `"next": "Ask which Sharma store; do not call any other tool"`) | Agent follows it exactly: asks that question and calls no other tool. A tool result without `data.next` behaves as before |
 
 ## 4. Golden path run (manual, before recording)
 Seed reset, then follow `DEMO_SCRIPT.md` three times in a row. Pass criteria:
