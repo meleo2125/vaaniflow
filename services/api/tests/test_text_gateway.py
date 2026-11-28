@@ -50,10 +50,21 @@ class ScriptedLive:
     def __init__(self) -> None:
         self.calls: list[list[tuple[str, dict]]] = []
         self.responses: dict[str, list[dict]] = {}
+        self.silent = False
+        self.next_batch = 0
+        self.finished = False
+        self.split_stream = False
 
-    async def send_realtime_input(self, *, text: str) -> None:
+    async def send_client_content(self, *, turns: types.Content, turn_complete: bool) -> None:
+        assert turns.role == "user" and turn_complete and turns.parts
+        text = turns.parts[0].text
+        self.silent = text == "Sharma ji"
+        self.split_stream = text == "Sharmaji 5 bag 10 kilo atta"
+        self.next_batch = 0
+        self.finished = False
         turns = {
             "Sharma": [[("find_customer", {"query": "Sharma"})]],
+            "Sharma ji": [[("find_customer", {"query": "Sharma ji"})]],
             "Sharmaji 5 bag 10 kilo atta": [
                 [
                     ("find_customer", {"query": "Sharmaji"}),
@@ -95,7 +106,11 @@ class ScriptedLive:
             self.responses.setdefault(response.name, []).append(response.response)
 
     async def receive(self) -> AsyncIterator[types.LiveServerMessage]:
-        for batch, entries in enumerate(self.calls):
+        if self.finished:
+            return
+        for batch in range(self.next_batch, len(self.calls)):
+            entries = self.calls[batch]
+            self.next_batch = batch + 1
             yield types.LiveServerMessage(
                 tool_call=types.LiveServerToolCall(
                     function_calls=[
@@ -104,6 +119,12 @@ class ScriptedLive:
                     ]
                 )
             )
+            if batch == 0 and self.split_stream:
+                # A legacy completion frame with no status ends this SDK iterator.
+                yield types.LiveServerMessage(
+                    server_content=types.LiveServerContent(turn_complete=True)
+                )
+                return
             if batch == 0 and len(self.calls) > 1:
                 # Gemini can finish one generation while it is still processing the interaction.
                 yield types.LiveServerMessage(
@@ -112,10 +133,12 @@ class ScriptedLive:
                         interaction_status=types.InteractionStatus.IN_PROGRESS,
                     )
                 )
+        self.finished = True
         yield types.LiveServerMessage(
             server_content=types.LiveServerContent(
-                output_transcription=types.Transcription(text="Reply."),
+                output_transcription=None if self.silent else types.Transcription(text="Reply."),
                 turn_complete=True,
+                interaction_status=types.InteractionStatus.IDLE,
             )
         )
 
@@ -204,6 +227,9 @@ def test_typed_turns_require_readback_and_real_yes(monkeypatch: pytest.MonkeyPat
 
         turn("Sharma")
         assert live.responses["find_customer"][-1]["data"]["needs_disambiguation"]
+        partial = turn("Sharma ji")
+        assert any("found" in event.get("text", "").lower() for event in partial)
+        assert FirestoreConnector(project).get_order("A-1042") is None
         turn("haan")
         assert live.responses["confirm_order"][-1]["code"] == "READBACK_REQUIRED"
         turn("Sharmaji 5 bag 10 kilo atta")

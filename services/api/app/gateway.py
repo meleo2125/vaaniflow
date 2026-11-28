@@ -14,7 +14,7 @@ from firebase_admin.firestore import Client
 from google.genai import types
 
 from app.agent.evidence import is_affirmative
-from app.agent.live import LiveSession, open_live
+from app.agent.live import LiveSession, open_live, receive_typed_turn
 from app.agent.prompt import build_prompt
 from app.agent.tools import dispatch, turn_evidence
 from app.connectors.firestore import FirestoreConnector
@@ -85,19 +85,24 @@ class TypedSession:
             {"type": "transcript.user", "text": text, "lang": "hi-en", "final": True}
         )
         await self.ws.send_json({"type": "state", "value": "thinking"})
-        await self.live.send_realtime_input(text=text)
+        await self.live.send_client_content(
+            turns=types.Content(role="user", parts=[types.Part(text=text)]),
+            turn_complete=True,
+        )
 
         spoken: list[str] = []
         model_text: list[str] = []
         authoritative: str | None = None
-        lookup_failure: str | None = None
+        lookup_result: str | None = None
+        last_status: types.InteractionStatus | None = None
+        last_reason: types.TurnCompleteReason | None = None
+        tool_count = 0
         readback: tuple[str, int, str] | None = None
-        # The SDK keeps receiving while interaction_status is IN_PROGRESS, even
-        # after turn_complete. Later messages can contain more tools or the reply.
-        async for message in self.live.receive():
+        async for message in receive_typed_turn(self.live):
             if message.tool_call:
                 responses = []
                 for call in message.tool_call.function_calls or []:
+                    tool_count += 1
                     result = await asyncio.to_thread(dispatch, self.engine, call, evidence)
                     data = result["data"]
                     assert isinstance(data, dict)
@@ -119,14 +124,17 @@ class TypedSession:
                             authoritative = (
                                 "This draft needs owner approval. No order has been placed."
                             )
-                    if call.name in ("find_customer", "find_sku") and not result["ok"]:
-                        lookup_failure = str(result["message"])
+                    if call.name in ("find_customer", "find_sku"):
+                        lookup_result = str(result["message"])
                     responses.append(
                         types.FunctionResponse(id=call.id, name=call.name, response=result)
                     )
                 if responses:
                     await self.live.send_tool_response(function_responses=responses)
             content = message.server_content
+            if content:
+                last_status = content.interaction_status or last_status
+                last_reason = content.turn_complete_reason or last_reason
             if content and content.output_transcription and content.output_transcription.text:
                 spoken.append(content.output_transcription.text)
             if content and content.model_turn:
@@ -141,17 +149,31 @@ class TypedSession:
         if readback and current and readback[:2] == (current.id, current.version):
             await self._agent_text(f"{readback[2]} Confirm karun?")
             self.shown_readback = (current.id, current.version)
-        elif reply := (
-            authoritative
-            or "".join(spoken).strip()
-            or "".join(model_text).strip()
-            or lookup_failure
-        ):
+        elif reply := (authoritative or "".join(spoken).strip() or "".join(model_text).strip()):
             await self._agent_text(reply)
         else:
-            await _error(
-                self.ws, "INTERNAL_ERROR", "Gemini returned no text for this turn. Try again."
+            await asyncio.to_thread(
+                self.engine.emit_trace,
+                self.engine.session_id,
+                "error",
+                "system",
+                "typed_reply_incomplete",
+                "warn",
+                0,
+                {
+                    "status": last_status.value if last_status else None,
+                    "reason": last_reason.value if last_reason else None,
+                    "tool_responses": tool_count,
+                },
             )
+            if lookup_result:
+                await self._agent_text(f"{lookup_result} Gemini ended the turn before replying.")
+            else:
+                await _error(
+                    self.ws,
+                    "INTERNAL_ERROR",
+                    "Gemini ended the turn without a reply. Please send your message again.",
+                )
         await self.ws.send_json({"type": "state", "value": "listening"})
 
     async def run(self) -> None:
