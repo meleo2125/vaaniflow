@@ -84,7 +84,12 @@ async def run(b: Bridge) -> None:
                 await b.emit(type="state", value="listening")
             if ev.usage_metadata:
                 u = ev.usage_metadata
-                b.add_usage(u.prompt_token_count, u.response_token_count, u.total_token_count)
+                b.add_usage(
+                    u.prompt_token_count,
+                    getattr(u, "response_token_count", None)
+                    or getattr(u, "candidates_token_count", None),
+                    u.total_token_count,
+                )
                 await b.emit(type="usage", **b.usage)
             if ev.live_session_resumption_update:
                 upd = ev.live_session_resumption_update
