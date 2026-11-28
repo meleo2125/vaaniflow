@@ -10,7 +10,7 @@ Work packages (WP) are tagged with an owner: **A** voice + agent, **B** engine +
 ## Status table (update when a WP is done)
 | WP | Title | Owner | Status | Notes |
 |---|---|---|---|---|
-| SP1 | Voice spike | A | partial | Code on `wp-sp1-voice` (`services/api/spikes/sp1`). Model, ADK vs raw, latency, parallel tools, barge-in path, resumption decided in D-18..D-29. Human mic acceptance still open (D-29). |
+| SP1 | Voice spike | A | done (caveats) | PR #1, `services/api/spikes/sp1`. Decisions D-18..D-29. Real-mic acceptance passed except interrupt 387 ms vs 300 ms target; Vertex untested; noise and language issues in D-28. |
 | SP2 | WhatsApp spike | B | todo | |
 | SP3 | Cloud + credits spike | C | todo | |
 
