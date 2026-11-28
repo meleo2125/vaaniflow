@@ -36,6 +36,7 @@ Work packages (WP) are tagged with an owner: **A** voice + agent, **B** engine +
 - **WP-1.2 (B)** Trace emitter (`trace.py`) + Firestore indexes. Acceptance: `emit()` writes an event visible in the emulator UI.
 - **WP-1.3 (A)** Pack loader: YAML to tool registry + policy + lexicon. Acceptance: unit test loads both packs and lists their tools.
 - **WP-1.4 (C)** Web scaffold: Vite + React + TS, routes `/rep`, `/trace`, `/erp`, Firestore SDK configured, shared theme. Acceptance: three routes render, `/erp` Orders list shows seeded orders live.
+- **Contract PR (before WP-2.3):** add an optional `data.next` (string) to the tool results documented in `contracts/tools.json` (notes only, nothing else changes), in its own small PR, then notify A, B and C (D-53). `contracts/` stays frozen otherwise.
 
 ## L2: Text-mode brain (no audio yet). Fastest way to find logic bugs.
 - **WP-2.1 (B)** Engine core: `find_customer` (rapidfuzz + phonetic + route boost), `find_sku`, `drafts.py`, `validate.py`, `policy.py`, `confidence.py` per `POLICY_RULES.md`. Acceptance: all `TEST_PLAN.md` unit cases U-01..U-20 pass.
@@ -44,8 +45,8 @@ Work packages (WP) are tagged with an owner: **A** voice + agent, **B** engine +
 - Demoable: a typed conversation places an order; Firestore rows appear.
 
 ## L3: Voice on the golden path (the core demo)
-- **WP-3.1 (A)** Gateway audio pump + barge-in + transcription events + `audio.flush`. Acceptance: speak the golden-path first sentence, hear a read-back, interrupt it with a correction, draft updates.
-- **WP-3.2 (C)** `/rep` screen: AudioWorklet capture, playback queue with instant flush, transcript with language tag, draft card with confidence chips, noise meter, state indicator, Undo button. Acceptance: all `ws_protocol.md` server events rendered.
+- **WP-3.1 (A)** Gateway audio pump + barge-in + transcription events + `audio.flush`. Acceptance: speak the golden-path first sentence, hear a read-back, interrupt it with a correction, draft updates. Also: language lock in the prompt (Hindi, English, Tamil only), the junk-transcript rule and noise gate at the gateway (D-52: a junk turn makes tool wrappers return `INVALID_STATE` with `data.next`, plus a `junk_transcript` trace event). Acceptance adds: TEST_PLAN P-8 passes (Spanish or unrelated chatter gets "Awaaz clear nahi aayi, dobara bolna?" and no tool call).
+- **WP-3.2 (C)** `/rep` screen: AudioWorklet capture, playback queue with instant flush, transcript with language tag, draft card with confidence chips, noise meter, state indicator, Undo button. Acceptance: all `ws_protocol.md` server events rendered. Also: client-side local barge-in with server confirmation and 20 ms capture chunks (D-54): playback silenced locally within about 100 ms of speech onset, `audio.flush` confirms, resume if unconfirmed after 700 ms; `echoCancellation` and `noiseSuppression` on, headset recommended, adaptive noise floor as in the SP1 page; the red flag UI for `FALSE_COMPLETION_CLAIM` errors (D-51), shown on the draft card until the rep dismisses it. Acceptance adds: measured mic-onset-to-silence reported next to the server `audio.flush` time.
 - **WP-3.3 (C)** `/erp` DistroOS live: Orders, Customers+ledger, Inventory with row flash. Acceptance: a committed order appears with flash and stock/ledger update without reload.
 - Demoable: golden path **without** approval (use a smaller order that stays under the limit).
 
@@ -58,7 +59,7 @@ Work packages (WP) are tagged with an owner: **A** voice + agent, **B** engine +
 
 ## L5: Glass box (differentiator) and trust
 - **WP-5.1 (C)** `/trace`: live timeline, actor chips, per-step ms, human-gate highlight, first-audio latency chip, cost per order (ROI meter, S4).
-- **WP-5.2 (A)** Read-back enforcement edge cases, confidence re-ask under noise (S2), undo by voice (S1), duplicate guard conversation (S7).
+- **WP-5.2 (A)** Read-back enforcement edge cases, confidence re-ask under noise (S2), undo by voice (S1), duplicate guard conversation (S7). Also: the completion-claim guard (PRD M9, D-51): `engine/claims.py` detector, per-turn `confirm_order` tracking, `claim_blocked` trace event, `FALSE_COMPLETION_CLAIM` WS error, correction injection. Acceptance: U-41 and P-9 pass, false completion claims reaching the rep unflagged = 0 on the voice test set.
 - **WP-5.3 (B)** Replay harness `scripts/replay.py` + `noise_mix.py` + voice test set, metrics script that prints the five success metrics (PRD section 7).
 - Demoable: video-ready with trace on screen. Record the demo video here (see `DEMO_SCRIPT.md`).
 
