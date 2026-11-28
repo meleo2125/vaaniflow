@@ -1,16 +1,17 @@
 # ARCHITECTURE
 
 ## 1. Shape
-One Python service (`services/api`) + one React app (`apps/web`) + Firestore + WhatsApp Cloud API. Deployed as one Cloud Run service
-(API + WebSocket) and static hosting for the web app (Firebase Hosting or served by FastAPI).
+One Python service (`services/api`) + one React app (`apps/web`) + Firestore + WhatsApp Cloud API. The API and WebSocket gateway run on Cloud Run. The web app uses static hosting (Firebase Hosting or FastAPI).
 
 ```
-Rep phone (/rep, React PWA)
-   mic -> AudioWorklet 16 kHz PCM16 mono  --WS /ws/rep-->  Gateway (FastAPI)
-   <- PCM16 24 kHz audio + JSON events                        |
-                                                     ADK Live agent (bidi) <-> Gemini Live API (LIVE_MODEL)
-                                                              | function calls (typed tools)
-                                                         ENGINE (policy, drafts, confidence, commit, undo, approvals, trace)
+Browser (/rep, React PWA) <--> FastAPI gateway (Cloud Run) <--> Gemini Live (raw google-genai client, LIVE_MODEL)
+   WS /ws/rep sends 16 kHz PCM16 mic audio and receives 24 kHz PCM16 audio and JSON events
+                                      |
+                                 typed voice tools
+                                      |                        ADK Ops agent (S6)
+                                      |                              | existing read tools only
+                                      v                              v
+                                 ENGINE (policy, drafts, confidence, commit, undo, approvals, trace)
                                                               |
                           +-------------------+---------------+-----------------+
                        Firestore (DistroOS)   WhatsApp Cloud API            Trace events (Firestore)
@@ -27,12 +28,14 @@ Rep phone (/rep, React PWA)
 - Measures `first_audio_ms`: client sends `speech_end` (energy VAD) with a timestamp; gateway timestamps the first outbound audio chunk after it.
 - Handles `interrupted` events from the Live API: tells the client to flush its playback queue immediately.
 
-**Agent (`app/agent/`)**
-- ADK `LlmAgent` with a Live model from env `LIVE_MODEL`, run through `Runner.run_live` with a `LiveRequestQueue`.
-- RunConfig: audio response modality, input + output audio transcription ON, voice from pack, session resumption ON if supported.
+**Voice agent (`app/agent/`)**
+- Raw `google-genai` Live client with the model from env `LIVE_MODEL` (D-20, D-55).
+- Live session configuration uses audio responses, input and output audio transcription, the pack voice and session resumption where supported.
 - System prompt: `docs/AGENT_PROMPT.md` + pack persona. Tools: thin wrappers in `app/agent/tools.py` that call engine functions and return the engine's structured result. No business logic in tools.
 - **Async injection**: when the engine resolves something while the user is silent (approval granted/rejected), it sends a text event into the live session ("SYSTEM EVENT: approval AP-0007 approved by Anand") so the agent speaks proactively. See `app/agent/inject.py`.
-- Provisional choice: ADK bidi on Cloud Run. Fallback: raw `google-genai` Live client. Decided by spike SP1 (see PLAN).
+
+**Ops agent (S6)**
+- ADK text agent on top of the engine. The daily summary reads selected orders and customers' outstanding credit plus pending approvals through `get_order`, `credit_exposure` and `list_pending_approvals`. The agent has no write tools or direct Firestore access.
 
 **Engine (`app/engine/`)**: the only code allowed to write business data.
 - `drafts.py`: draft state machine and versioning.
@@ -68,12 +71,12 @@ Rep phone (/rep, React PWA)
 **Trace**: every tool call, policy decision, human gate, commit and spoken line emits an event with latency. `/trace` is a pure Firestore listener.
 
 ## 4. Gemini Enterprise alignment
-- Core: ADK + Gemini Live on the Gemini Enterprise Agent Platform (Google Cloud). Local dev may use AI Studio via env switch.
-- Conditional (S6): an ADK text "Ops agent" (`list_pending_approvals`, `get_order`, `approve`, `reject`, `credit_exposure`) hosted on Agent Runtime and registered in the Gemini Enterprise app. Same engine and policy. The voice agent itself is not registered there (registered agents are text chat).
+- Prototyping can use the Gemini API in Google AI Studio with ADK. The final deployment and demo run on Google Cloud (D-56).
+- S6 ships as the read-only ADK Ops agent. Gemini Enterprise app registration depends on what access the organisers provision after shortlisting (OQ-3).
 
 ## 5. Environments
 - Local: FastAPI + Vite + Firestore emulator + cloudflared/ngrok tunnel for WhatsApp webhook.
-- Cloud: Cloud Run (API), Firestore (Native mode), Secret Manager, Cloud Logging. Region: `asia-south1` if the Live model is available there, else the closest supported region (check in spike SP1).
+- Cloud: Cloud Run and Firestore Native in `asia-south1` (Mumbai), with Secret Manager and Cloud Logging. Cloud settings come from the environment (D-56).
 
 ## 6. Failure behavior (must be handled, they will happen in the demo)
 - Live session drops: gateway reconnects with session resumption or restarts the session and re-injects the current draft as context. Client shows "reconnecting".
