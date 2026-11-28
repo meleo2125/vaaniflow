@@ -54,6 +54,11 @@
 | D-55 | **Voice and Ops SDKs.** The live voice path uses the raw `google-genai` Live client based on SP1 latency measurements (D-20). The committed read-only Ops agent (S6) uses ADK. Slide 9 of the idea deck states this split. | Keep the voice path within its latency budget and deliver the ADK Ops agent promised in the deck. |
 | D-56 | **Organiser support reply, 28 Nov 2026.** The idea deck is due **3 Dec 2026, 11:59 PM IST**. The prototype is due **6 Dec 2026, 11:59 PM IST**. The exact prototype submission checklist covering the demo video, repo and deployed link arrives after shortlisting. Prototyping on the Gemini API in Google AI Studio with ADK is allowed. Final deployment and demo must run on Google Cloud. The Gemini Enterprise environment and $100 credits arrive only for shortlisted teams after idea evaluation. Until then we use our own project `gen-lang-client-0871814180` on a free-trial billing account in `asia-south1`. The hackathon requires working professionals with an official company-domain email and a LinkedIn URL. We are clarifying eligibility with the organisers (OQ-4). | Keep all cloud settings env-driven, so moving to the organisers' environment is a configuration change. |
 
+| D-57 | **Evidence-based matching (OQ-5).** Keep the alias, phonetic or shared-token requirement and use route membership to break score ties. Store the current strict fuzzy cutoff of 0.0 in the distributor pack. Keep the documented 0.1 ambiguity gap. | Revisit the cutoff and route ranking with real voice-test transcripts. |
+| D-58 | **Missing evidence and quantity binding (OQ-6).** Missing evidence gives the affected slot the lowest confidence and triggers a re-ask. The model proposes one integer quantity for each SKU. The engine checks that proposal against trusted slot evidence when available. A missing quantity triggers a targeted question. The engine does not parse numbers out of speech or bind them to products. | The tool arguments name the item and quantity. The engine owns the confidence decision. |
+| D-59 | **Duplicate-only approval (OQ-7).** Keep `DUPLICATE_SUSPECTED` as the validation issue and T2 as the tier. Use `QTY_ANOMALY` as the frozen `request_approval.reason_code` for duplicate-only orders. The agent names the reason code it used and explains the duplicate to the rep. | A repeat order makes the aggregate quantity unusual. If the demo needs a dedicated reason code, add it in a separate additive contract PR. |
+| D-60 | **One quantity per SKU (OQ-8).** Ask for one quantity per SKU when an upsert repeats an item. | Revisit if the repeated-item case occurs during the demo. |
+
 ## Open questions (do not block)
 - OQ-1 Organiser confirmation of the exact prototype submission checklist after shortlisting and Demo Day dates (18–19 vs 22–23 Dec). See D-56 for confirmed dates and development rules.
 
@@ -62,11 +67,3 @@
 - OQ-3 What Gemini Enterprise access is provisioned after shortlisting, and can the team deploy and register the Ops agent there? **Owner C (cloud deployment). Check on 4 Dec 2026 and follow up when shortlist access instructions arrive.**
 
 - OQ-4 Do all three members meet the official company-domain email requirement, and what evidence will the organisers accept? **Owner A (team follow-up). Target 2 Dec 2026, before the idea deck deadline.**
-
-- OQ-5 What fuzzy score should admit an unanchored customer or SKU candidate, and how much should route membership add to the score? WP-2.1 requires an alias, phonetic, or shared-token anchor and ranks on-route candidates first at equal scores. It uses the documented 0.1 match gap without adding a numerical route bonus or a fuzzy cutoff.
-
-- OQ-6 What confidence signals should apply when SNR or entity evidence is unavailable, and how should quantities bind to items in multi-item transcripts? Missing SNR and entity evidence currently contribute zero. A quantity with no corroborating transcript evidence uses the documented transcript-agreement signal. Repeating an anomalous quantity must come from a distinct trusted user turn. When a number could clear multiple re-asks, the engine requires an unambiguous item reference. U-19's 3 dB SNR can lower a slot below 0.70, but the result depends on the other weighted signals.
-
-- OQ-7 P-DUP requires owner approval, but the frozen `request_approval.reason_code` enum omits `DUPLICATE_SUSPECTED`. Which reason should the agent use when the duplicate is the only T2 issue? WP-2.1 keeps the T2 requirement in validation.
-
-- OQ-8 What should happen when an upsert proposes more than one line for the same SKU? WP-2.1 asks for one quantity per SKU so stock checks and `edit_draft_line` have a single quantity to act on.
