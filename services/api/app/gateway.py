@@ -92,6 +92,8 @@ class TypedSession:
         authoritative: str | None = None
         lookup_failure: str | None = None
         readback: tuple[str, int, str] | None = None
+        # The SDK keeps receiving while interaction_status is IN_PROGRESS, even
+        # after turn_complete. Later messages can contain more tools or the reply.
         async for message in self.live.receive():
             if message.tool_call:
                 responses = []
@@ -133,8 +135,6 @@ class TypedSession:
                     for part in content.model_turn.parts or []
                     if part.text and not part.thought
                 )
-            if content and content.turn_complete:
-                break
 
         # A same-turn confirm cannot replace an already prepared read-back with bare narration.
         current = self.engine.draft

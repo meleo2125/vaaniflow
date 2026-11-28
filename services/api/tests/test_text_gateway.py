@@ -104,6 +104,14 @@ class ScriptedLive:
                     ]
                 )
             )
+            if batch == 0 and len(self.calls) > 1:
+                # Gemini can finish one generation while it is still processing the interaction.
+                yield types.LiveServerMessage(
+                    server_content=types.LiveServerContent(
+                        turn_complete=True,
+                        interaction_status=types.InteractionStatus.IN_PROGRESS,
+                    )
+                )
         yield types.LiveServerMessage(
             server_content=types.LiveServerContent(
                 output_transcription=types.Transcription(text="Reply."),
