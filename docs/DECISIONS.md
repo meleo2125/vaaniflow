@@ -62,3 +62,11 @@
 - OQ-3 What Gemini Enterprise access is provisioned after shortlisting, and can the team deploy and register the Ops agent there? **Owner C (cloud deployment). Check on 4 Dec 2026 and follow up when shortlist access instructions arrive.**
 
 - OQ-4 Do all three members meet the official company-domain email requirement, and what evidence will the organisers accept? **Owner A (team follow-up). Target 2 Dec 2026, before the idea deck deadline.**
+
+- OQ-5 What fuzzy score should admit an unanchored customer or SKU candidate, and how much should route membership add to the score? WP-2.1 requires an alias, phonetic, or shared-token anchor and ranks on-route candidates first at equal scores. It uses the documented 0.1 match gap without adding a numerical route bonus or a fuzzy cutoff.
+
+- OQ-6 What confidence signals should apply when SNR or entity evidence is unavailable, and how should quantities bind to items in multi-item transcripts? Missing SNR and entity evidence currently contribute zero. A quantity with no corroborating transcript evidence uses the documented transcript-agreement signal. Repeating an anomalous quantity must come from a distinct trusted user turn. When a number could clear multiple re-asks, the engine requires an unambiguous item reference. U-19's 3 dB SNR can lower a slot below 0.70, but the result depends on the other weighted signals.
+
+- OQ-7 P-DUP requires owner approval, but the frozen `request_approval.reason_code` enum omits `DUPLICATE_SUSPECTED`. Which reason should the agent use when the duplicate is the only T2 issue? WP-2.1 keeps the T2 requirement in validation.
+
+- OQ-8 What should happen when an upsert proposes more than one line for the same SKU? WP-2.1 asks for one quantity per SKU so stock checks and `edit_draft_line` have a single quantity to act on.

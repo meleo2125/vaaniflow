@@ -190,6 +190,8 @@ class ValidationIssue(ToolModel):
     code: str
     tier: Literal["T0", "T1", "T2", "T3"]
     message: str
+    sku_id: str | None = Field(default=None, exclude_if=_is_none)
+    substitute_sku_id: str | None = Field(default=None, exclude_if=_is_none)
 
 
 class ValidateDraftData(ToolData):
