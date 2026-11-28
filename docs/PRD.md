@@ -35,6 +35,7 @@ One order, spoken once, end to end:
 - M6 Live trace with per-step latency and first-audio latency.
 - M7 Read-back before every commit. No commit without it.
 - M8 Idempotent commit.
+- M9 Completion-claim guard: if the agent says an order is done or confirmed and no `confirm_order` succeeded in that turn, the gateway flags it in the trace, shows it on `/rep`, and injects a correction to the agent.
 
 **SHOULD**
 - S1 Undo ("wapas karo") as a reversal entry.
@@ -58,10 +59,13 @@ One order, spoken once, end to end:
 Authentication beyond a shared demo token, multi-tenant admin, payments, real ERP integration, native mobile app, analytics beyond the ROI meter.
 
 ## 7. Success metrics (measured by `docs/TEST_PLAN.md`, shown in the demo)
-- First-audio latency (end of speech -> first audio byte): median <= 1.0 s.
+- Two latency metrics, both reported (see D-15):
+  - `first_audio_ms` (system latency): client end-of-speech detection -> first audio byte at the gateway. Median <= 1.0 s. SP1 real-mic measure: about 0.6 s.
+  - `perceived_latency_ms`: last sound the rep made -> first audio byte. It includes the page's 700 ms silence wait. Median <= 1.5 s. SP1 real-mic measure: about 1.3 s.
 - Orders fully automated (no human beyond the rep): >= 85% of test orders (approval cases excluded from the denominator).
 - Line-item accuracy on the voice test set: >= 98%.
 - False commits (committed without a valid read-back): 0.
+- False completion claims (the agent says an order is done or confirmed with no successful `confirm_order`): 0 reach the rep without a flag.
 - Cost per completed order: reported from real usage on `/trace` (model estimate: about Rs 4.6).
 
 ## 8. Scoring map (microsite rubric -> what we ship)
