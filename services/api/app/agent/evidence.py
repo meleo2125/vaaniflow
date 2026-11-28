@@ -8,7 +8,7 @@ from app.engine.matching import tokens
 from app.packs import ActionPack
 
 _NON_INTEGERS = re.compile(r"[₹$]\s*\d+|(?<!\w)[+−-]\s*\d+|\d+(?:[.,:/–—-]\d+)+|\d+\s*%")
-_CORRECTIONS = {"nahi", "nahin", "no", "नहीं"}
+_CORRECTIONS = {"nahi", "nahin", "nhi", "no", "नहीं"}
 _YES = {
     ("haan",),
     ("han",),

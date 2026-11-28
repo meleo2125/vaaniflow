@@ -76,15 +76,48 @@ class TypedSession:
             }
         )
 
+    async def _order_reply(self, tool: str, result: dict) -> str:
+        if result["ok"] and result["code"] == "OK":
+            data = result["data"]
+            await self._order_update(data)
+            if tool == "confirm_order":
+                return f"Order {data['order_id']} confirmed. Total Rs {data['total']:,}."
+        return str(result["message"])
+
+    def _clarification(self, slots: list[dict]) -> str:
+        draft = self.engine.draft
+        names = {line.sku_id: line.name for line in draft.lines} if draft else {}
+        labels = []
+        for slot in slots:
+            name = names.get(slot.get("sku_id"), "the item")
+            if slot["slot"] == "qty":
+                labels.append(f"quantity and selling unit for {name}")
+            elif slot["slot"] == "sku":
+                labels.append(f"product name and size for {name}")
+            else:
+                labels.append("retailer name")
+        return f"Please retype the {', and the '.join(labels)}."
+
     async def _turn(self, text: str) -> None:
         draft = self.engine.draft
         is_yes = draft and self.shown_readback == (draft.id, draft.version) and is_affirmative(text)
         self.engine.record_user_turn(text if is_yes else "")
-        evidence = await asyncio.to_thread(turn_evidence, self.engine, text, uuid4().hex)
         await self.ws.send_json(
             {"type": "transcript.user", "text": text, "lang": "hi-en", "final": True}
         )
         await self.ws.send_json({"type": "state", "value": "thinking"})
+        if is_yes:
+            confirmed = await asyncio.to_thread(self.engine.confirm_order, {"rep_confirmed": True})
+            await self._agent_text(
+                await self._order_reply(
+                    "confirm_order",
+                    confirmed.model_dump(mode="json"),
+                )
+            )
+            await self.ws.send_json({"type": "state", "value": "listening"})
+            return
+
+        evidence = await asyncio.to_thread(turn_evidence, self.engine, text, uuid4().hex)
         await self.live.send_client_content(
             turns=types.Content(role="user", parts=[types.Part(text=text)]),
             turn_complete=True,
@@ -97,6 +130,7 @@ class TypedSession:
         last_status: types.InteractionStatus | None = None
         last_reason: types.TurnCompleteReason | None = None
         tool_count = 0
+        draft_edited = False
         readback: tuple[str, int, str] | None = None
         async for message in receive_typed_turn(self.live):
             if message.tool_call:
@@ -106,21 +140,25 @@ class TypedSession:
                     result = await asyncio.to_thread(dispatch, self.engine, call, evidence)
                     data = result["data"]
                     assert isinstance(data, dict)
-                    if call.name == "readback" and result["ok"]:
-                        readback = (data["draft_id"], data["version"], data["speak"])
+                    if call.name == "edit_draft_line" and result["ok"]:
+                        draft_edited = True
+                    elif call.name == "readback":
+                        if result["ok"]:
+                            readback = (data["draft_id"], data["version"], data["speak"])
+                        else:
+                            authoritative = authoritative or str(result["message"])
                     elif call.name in ("confirm_order", "undo_order"):
-                        authoritative = str(result["message"])
-                        if result["ok"] and result["code"] == "OK":
-                            await self._order_update(data)
-                            if call.name == "confirm_order":
-                                authoritative = (
-                                    f"Order {data['order_id']} confirmed. "
-                                    f"Total Rs {data['total']:,}."
-                                )
-                    elif (
-                        call.name == "validate_draft" and result["ok"] and data["requires_approval"]
-                    ):
-                        if not data["low_confidence_slots"]:
+                        authoritative = await self._order_reply(call.name, result)
+                    elif call.name == "validate_draft" and result["ok"]:
+                        if data["blocked"]:
+                            authoritative = "This draft is blocked. " + " ".join(
+                                issue["message"]
+                                for issue in data["issues"]
+                                if issue["tier"] == "T3"
+                            )
+                        elif data["low_confidence_slots"]:
+                            authoritative = self._clarification(data["low_confidence_slots"])
+                        elif data["requires_approval"]:
                             authoritative = (
                                 "This draft needs owner approval. No order has been placed."
                             )
@@ -146,6 +184,18 @@ class TypedSession:
 
         # A same-turn confirm cannot replace an already prepared read-back with bare narration.
         current = self.engine.draft
+        validation = current.validation if current else None
+        if (
+            draft_edited
+            and current
+            and validation
+            and validation.tier == "T1"
+            and not validation.low_confidence_slots
+            and (readback is None or readback[:2] != (current.id, current.version))
+        ):
+            refreshed = await asyncio.to_thread(self.engine.readback)
+            if refreshed.ok:
+                readback = (refreshed.data.draft_id, refreshed.data.version, refreshed.data.speak)
         if readback and current and readback[:2] == (current.id, current.version):
             await self._agent_text(f"{readback[2]} Confirm karun?")
             self.shown_readback = (current.id, current.version)
