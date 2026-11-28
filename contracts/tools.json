@@ -3,6 +3,7 @@
   "notes": [
     "These are the function declarations given to the Live agent. Names and shapes are frozen.",
     "Every result has: ok (bool), code (string, machine readable), message (string, safe to speak in the user's language by the agent), data (object).",
+    "Every result may also carry data.next (optional string): one engine-written instruction for the agent's next move, built only from fixed templates, never from user-supplied text. The agent follows it exactly (see docs/DECISIONS.md D-53). Results without data.next are unchanged.",
     "Tools never take session_id: the agent wrapper injects it from the session. The model never invents IDs, it only passes IDs returned by earlier tools.",
     "Money is integer INR rupees. Quantities are integers."
   ],
