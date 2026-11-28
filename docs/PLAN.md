@@ -11,7 +11,7 @@ Work packages (WP) are tagged with an owner: **A** voice + agent, **B** engine +
 | WP | Title | Owner | Status | Notes |
 |---|---|---|---|---|
 | SP1 | Voice spike | A | done (caveats) | PR #1, `services/api/spikes/sp1`. Decisions D-18..D-29. Real-mic acceptance passed except interrupt 387 ms vs 300 ms target; Vertex untested; noise and language issues in D-28. |
-| SP2 | WhatsApp spike | B | todo | |
+| SP2 | WhatsApp spike | B | blocked | Connector and webhook tests pass. Meta rejected the owner send with HTTP 403 / 131005. Real tap pending. See D-30–D-35. |
 | SP3 | Cloud + credits spike | C | todo | |
 
 (Add one row per WP as you finish it, with the PR or commit.)
