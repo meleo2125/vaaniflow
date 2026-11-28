@@ -13,6 +13,8 @@ Browser (`/erp`, `/trace`) has read-only access via security rules. All writes v
 **orders/{order_id}** `A-1042`
 `customer_id`, `rep_id`, `session_id`, `status` (`pending_approval|confirmed|rejected|undone|delivered|delivery_failed`), `lines[]` {sku_id, name, qty, unit, price, line_total}, `total`, `approval_id?`, `idempotency_key`, `created_at`, `confirmed_at?`, `source` (`voice`), `readback_version`
 
+Optional `dispatched_at` is the UTC Firestore Timestamp when the order was dispatched. Its presence makes the order ineligible for undo.
+
 **ledger/{entry_id}**
 `customer_id`, `order_id`, `type` (`debit|credit|reversal`), `amount`, `reason`, `created_at`, `reverses?` (entry_id)
 
