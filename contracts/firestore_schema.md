@@ -1,0 +1,54 @@
+# Firestore schema (DistroOS + engine)
+
+All amounts: integer INR rupees. Timestamps: Firestore `Timestamp` (UTC). IDs are doc IDs.
+Browser (`/erp`, `/trace`) has read-only access via security rules. All writes via the API (Admin SDK).
+
+## Business collections (written only by `engine`)
+**customers/{customer_id}** `C-001`
+`name`, `aliases[]` (spoken variants incl. Devanagari), `route` (int), `area`, `credit_limit`, `outstanding`, `overdue`, `status` (`active|on_hold`), `language` (`hi|en|ta`), `whatsapp` (E.164, from env for demo), `avg_line_qty_by_sku` (map sku_id -> number), `created_at`
+
+**skus/{sku_id}** `SKU-ATTA-10`
+`name`, `aliases[]`, `unit` (`bag|case|carton`), `price`, `stock`, `reserved`, `status` (`active|discontinued`), `substitute_sku_id?`
+
+**orders/{order_id}** `A-1042`
+`customer_id`, `rep_id`, `session_id`, `status` (`pending_approval|confirmed|rejected|undone|delivered|delivery_failed`), `lines[]` {sku_id, name, qty, unit, price, line_total}, `total`, `approval_id?`, `idempotency_key`, `created_at`, `confirmed_at?`, `source` (`voice`), `readback_version`
+
+**ledger/{entry_id}**
+`customer_id`, `order_id`, `type` (`debit|credit|reversal`), `amount`, `reason`, `created_at`, `reverses?` (entry_id)
+
+**stock_movements/{id}**
+`sku_id`, `order_id`, `delta` (negative = out), `reason` (`order|reserve|release|undo`), `created_at`
+
+**approvals/{approval_id}** `AP-0007`
+`order_id`, `customer_id`, `reason_code`, `status` (`pending|approved|rejected`), `requested_by` (rep), `approver` (`O-01`), `sent_via` (`whatsapp|erp`), `wa_message_id?`, `created_at`, `resolved_at?`, `resolved_via?`
+
+**deliveries/{order_id}** (pack 2)
+`driver_id`, `status` (`assigned|delivered|failed|rescheduled`), `delivered_lines[]`, `cod_expected`, `cod_collected`, `cod_mode`, `exception?`, `updated_at`
+
+**idempotency/{key}** `order_id`, `created_at`
+
+**counters/{name}** for ID generation (`orders`, `approvals`, `drafts`).
+
+## Session and trace collections
+**sessions/{session_id}**
+`rep_id`, `pack`, `model`, `started_at`, `ended_at?`, `draft` (current draft object), `last_readback_version?`, `readback_at?`, `last_user_turn_at?`, `noise` {level_db, snr_db}, `usage` {audio_in_s, audio_out_s, est_cost_inr}
+
+**trace_events/{event_id}** (ordered by `ts`)
+```
+session_id, ts, kind, actor, name, status, latency_ms, detail{}
+kind   : heard | tool_call | tool_result | policy | human_gate | commit | speak | notify | error
+actor  : agent | rule | human | system
+status : ok | warn | gate | error
+```
+`/trace` queries `trace_events` where `session_id == X` order by `ts`. Needs composite index `session_id ASC, ts ASC`.
+
+## Security rules (demo)
+```
+match /{document=**} { allow read: if true; allow write: if false; }
+```
+Synthetic data only. Do not store real phone numbers in Firestore: keep the demo WhatsApp numbers in env/Secret Manager and put only masked values (`+91*****1234`) in documents.
+
+## Indexes
+- `trace_events`: (`session_id` ASC, `ts` ASC)
+- `orders`: (`customer_id` ASC, `created_at` DESC) for duplicate check
+- `approvals`: (`status` ASC, `created_at` DESC)

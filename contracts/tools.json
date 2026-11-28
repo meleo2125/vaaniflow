@@ -1,0 +1,227 @@
+{
+  "version": 1,
+  "notes": [
+    "These are the function declarations given to the Live agent. Names and shapes are frozen.",
+    "Every result has: ok (bool), code (string, machine readable), message (string, safe to speak in the user's language by the agent), data (object).",
+    "Tools never take session_id: the agent wrapper injects it from the session. The model never invents IDs, it only passes IDs returned by earlier tools.",
+    "Money is integer INR rupees. Quantities are integers."
+  ],
+  "packs": {
+    "distributor_orders": {
+      "tools": [
+        {
+          "name": "find_customer",
+          "description": "Resolve a spoken retailer name to a customer. Uses fuzzy and phonetic matching across Hindi, Tamil and English spellings and today's route of the rep. Call this first. If needs_disambiguation is true, ask the rep which one.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {"type": "string", "description": "The retailer name as spoken, e.g. 'Sharma ji'."}
+            },
+            "required": ["query"]
+          },
+          "returns": {"data": {"matches": [{"customer_id": "C-001", "name": "Sharma General Store", "route": 4, "score": 0.93, "on_route_today": true}], "needs_disambiguation": false}}
+        },
+        {
+          "name": "find_sku",
+          "description": "Resolve a spoken product to SKUs using the pack lexicon (aliases, Devanagari, units). Returns price and stock unit. If several match, ask the rep.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {"type": "string"}
+            },
+            "required": ["query"]
+          },
+          "returns": {"data": {"matches": [{"sku_id": "SKU-ATTA-10", "name": "Atta 10 kg bag", "unit": "bag", "price": 420, "score": 0.97}], "needs_disambiguation": false}}
+        },
+        {
+          "name": "upsert_draft",
+          "description": "Create or replace the order draft for the current customer. Call after resolving customer and SKUs. Quantities are in the SKU's own unit (bag, case, carton).",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "customer_id": {"type": "string"},
+              "lines": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "sku_id": {"type": "string"},
+                    "qty": {"type": "integer", "minimum": 1}
+                  },
+                  "required": ["sku_id", "qty"]
+                },
+                "minItems": 1
+              }
+            },
+            "required": ["customer_id", "lines"]
+          },
+          "returns": {"data": {"draft_id": "DR-0001", "version": 1, "state": "collecting", "lines": [], "total": 12900}}
+        },
+        {
+          "name": "edit_draft_line",
+          "description": "Change or remove one line of the current draft, e.g. after the rep says 'nahi, atta 25 bag'. Set qty to 0 to remove the line. Invalidates any earlier read-back.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "sku_id": {"type": "string"},
+              "qty": {"type": "integer", "minimum": 0}
+            },
+            "required": ["sku_id", "qty"]
+          },
+          "returns": {"data": {"draft_id": "DR-0001", "version": 2, "state": "collecting", "lines": [], "total": 12900}}
+        },
+        {
+          "name": "validate_draft",
+          "description": "Run all checks in parallel: stock, price, credit, duplicate, customer status, confidence of each slot. Always call before read-back. Returns issues with a tier (T1 normal, T2 needs owner approval, T3 blocked) and low_confidence_slots to re-ask.",
+          "parameters": {"type": "object", "properties": {}},
+          "returns": {"data": {
+            "state": "validated",
+            "totals": {"order_total": 12900},
+            "credit": {"limit": 40000, "outstanding": 33600, "projected": 46500},
+            "issues": [{"code": "CREDIT_LIMIT_EXCEEDED", "tier": "T2", "message": "Projected outstanding Rs 46,500 exceeds limit Rs 40,000"}],
+            "low_confidence_slots": [],
+            "requires_approval": true,
+            "blocked": false
+          }}
+        },
+        {
+          "name": "request_approval",
+          "description": "Ask the distributor owner to approve an out-of-policy order. Only call after the rep agreed to ask. Sends a WhatsApp message with Approve and Reject buttons. Returns immediately; the result arrives later as a SYSTEM EVENT.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "reason_code": {"type": "string", "enum": ["CREDIT_LIMIT_EXCEEDED", "ORDER_VALUE_HIGH", "QTY_ANOMALY"]}
+            },
+            "required": ["reason_code"]
+          },
+          "returns": {"data": {"approval_id": "AP-0007", "status": "pending", "sent_via": "whatsapp"}}
+        },
+        {
+          "name": "readback",
+          "description": "Record that you are about to read the full order back to the rep (customer, each line with quantity, total, and any approval). Call it, then speak the read-back, then wait for the rep's answer. Required before confirm_order.",
+          "parameters": {"type": "object", "properties": {}},
+          "returns": {"data": {"draft_id": "DR-0001", "version": 2, "speak": "Sharma General Store: 25 bag atta, 10 case Parle-G, total Rs 12,900."}}
+        },
+        {
+          "name": "confirm_order",
+          "description": "Commit the order. Only call after readback and after the rep clearly said yes in their latest turn. Set rep_confirmed true only in that case. Never claim the order is done until this returns ok.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "rep_confirmed": {"type": "boolean"}
+            },
+            "required": ["rep_confirmed"]
+          },
+          "returns": {"data": {"order_id": "A-1042", "status": "confirmed", "total": 12900}}
+        },
+        {
+          "name": "undo_order",
+          "description": "Reverse a confirmed order when the rep says to undo or take it back ('wapas karo'). Creates reversal entries. If order_id is omitted, the last order of this session is used.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "order_id": {"type": "string"}
+            }
+          },
+          "returns": {"data": {"order_id": "A-1042", "status": "undone"}}
+        },
+        {
+          "name": "get_order_status",
+          "description": "Look up an order's status and approval state.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "order_id": {"type": "string"}
+            },
+            "required": ["order_id"]
+          },
+          "returns": {"data": {"order_id": "A-1042", "status": "confirmed", "approval": "approved"}}
+        }
+      ]
+    },
+    "delivery_cod": {
+      "tools": [
+        {
+          "name": "find_delivery",
+          "description": "Find a delivery assigned to this driver by order id or by retailer name.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "order_id": {"type": "string"},
+              "customer_query": {"type": "string"}
+            }
+          }
+        },
+        {
+          "name": "confirm_delivery",
+          "description": "Mark an order delivered. Pass delivered quantities per line if short.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "order_id": {"type": "string"},
+              "short_lines": {
+                "type": "array",
+                "items": {"type": "object", "properties": {"sku_id": {"type": "string"}, "qty_delivered": {"type": "integer", "minimum": 0}}, "required": ["sku_id", "qty_delivered"]}
+              },
+              "note": {"type": "string"}
+            },
+            "required": ["order_id"]
+          }
+        },
+        {
+          "name": "record_cod",
+          "description": "Record cash or UPI collected on delivery. Posts a ledger credit. Amounts above the order balance are rejected.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "order_id": {"type": "string"},
+              "amount": {"type": "integer", "minimum": 1},
+              "mode": {"type": "string", "enum": ["cash", "upi"]}
+            },
+            "required": ["order_id", "amount", "mode"]
+          }
+        },
+        {
+          "name": "report_delivery_exception",
+          "description": "Report a delivery problem. Reasons: absent, damaged, refused, short.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "order_id": {"type": "string"},
+              "reason": {"type": "string", "enum": ["absent", "damaged", "refused", "short"]},
+              "note": {"type": "string"}
+            },
+            "required": ["order_id", "reason"]
+          }
+        },
+        {
+          "name": "reschedule_delivery",
+          "description": "Reschedule a failed delivery to 'tomorrow' or a named day.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "order_id": {"type": "string"},
+              "when": {"type": "string", "enum": ["today_later", "tomorrow", "day_after"]}
+            },
+            "required": ["order_id", "when"]
+          }
+        }
+      ]
+    },
+    "ops_agent_text": {
+      "tools": [
+        {"name": "list_pending_approvals", "description": "List approvals waiting for the owner.", "parameters": {"type": "object", "properties": {}}},
+        {"name": "get_order", "description": "Get an order with its lines, status and approval.", "parameters": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}},
+        {"name": "approve", "description": "Approve a pending approval.", "parameters": {"type": "object", "properties": {"approval_id": {"type": "string"}}, "required": ["approval_id"]}},
+        {"name": "reject", "description": "Reject a pending approval with a reason.", "parameters": {"type": "object", "properties": {"approval_id": {"type": "string"}, "reason": {"type": "string"}}, "required": ["approval_id"]}},
+        {"name": "credit_exposure", "description": "Show a customer's limit, outstanding and overdue.", "parameters": {"type": "object", "properties": {"customer_id": {"type": "string"}}, "required": ["customer_id"]}}
+      ]
+    }
+  },
+  "result_codes": [
+    "OK", "NOT_FOUND", "AMBIGUOUS", "INVALID_STATE", "READBACK_REQUIRED", "NO_USER_CONFIRMATION",
+    "OUT_OF_STOCK", "CREDIT_LIMIT_EXCEEDED", "ORDER_VALUE_HIGH", "QTY_ANOMALY", "DUPLICATE_SUSPECTED",
+    "CUSTOMER_ON_HOLD", "SKU_DISCONTINUED", "APPROVAL_PENDING", "APPROVAL_REJECTED", "UNDO_NOT_ALLOWED",
+    "IDEMPOTENT_REPLAY", "INTERNAL_ERROR"
+  ]
+}

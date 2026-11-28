@@ -1,0 +1,167 @@
+[
+  {
+    "sku_id": "SKU-ATTA-10",
+    "name": "Atta 10 kg bag",
+    "unit": "bag",
+    "price": 420,
+    "stock": 200,
+    "reserved": 0,
+    "aliases": [
+      "atta",
+      "aata",
+      "आटा",
+      "10 kilo atta",
+      "godhuma maavu"
+    ],
+    "status": "active",
+    "substitute_sku_id": null
+  },
+  {
+    "sku_id": "SKU-ATTA-5",
+    "name": "Atta 5 kg bag",
+    "unit": "bag",
+    "price": 220,
+    "stock": 120,
+    "reserved": 0,
+    "aliases": [
+      "chhota atta",
+      "5 kilo atta"
+    ],
+    "status": "active",
+    "substitute_sku_id": null
+  },
+  {
+    "sku_id": "SKU-PARLEG-12",
+    "name": "Parle-G biscuits (12 packs)",
+    "unit": "case",
+    "price": 240,
+    "stock": 80,
+    "reserved": 0,
+    "aliases": [
+      "Parle-G",
+      "parle ji",
+      "parle",
+      "पारले जी"
+    ],
+    "status": "active",
+    "substitute_sku_id": null
+  },
+  {
+    "sku_id": "SKU-RICE-25",
+    "name": "Rice 25 kg bag",
+    "unit": "bag",
+    "price": 1350,
+    "stock": 40,
+    "reserved": 0,
+    "aliases": [
+      "chawal",
+      "rice",
+      "चावल"
+    ],
+    "status": "active",
+    "substitute_sku_id": null
+  },
+  {
+    "sku_id": "SKU-DAL-5",
+    "name": "Toor dal 5 kg bag",
+    "unit": "bag",
+    "price": 640,
+    "stock": 60,
+    "reserved": 0,
+    "aliases": [
+      "dal",
+      "toor dal",
+      "अरहर"
+    ],
+    "status": "active",
+    "substitute_sku_id": null
+  },
+  {
+    "sku_id": "SKU-OIL-1",
+    "name": "Sunflower oil 1 L (12 pouch case)",
+    "unit": "case",
+    "price": 1380,
+    "stock": 35,
+    "reserved": 0,
+    "aliases": [
+      "tel",
+      "oil",
+      "तेल"
+    ],
+    "status": "active",
+    "substitute_sku_id": null
+  },
+  {
+    "sku_id": "SKU-TEA-250",
+    "name": "Tea 250 g (24 pack case)",
+    "unit": "case",
+    "price": 1560,
+    "stock": 28,
+    "reserved": 0,
+    "aliases": [
+      "chai",
+      "chai patti",
+      "tea",
+      "चाय"
+    ],
+    "status": "active",
+    "substitute_sku_id": null
+  },
+  {
+    "sku_id": "SKU-SOAP-4",
+    "name": "Bath soap (4 pack, 48 case)",
+    "unit": "case",
+    "price": 960,
+    "stock": 50,
+    "reserved": 0,
+    "aliases": [
+      "sabun",
+      "soap",
+      "साबुन"
+    ],
+    "status": "active",
+    "substitute_sku_id": null
+  },
+  {
+    "sku_id": "SKU-MAGGI-12",
+    "name": "Instant noodles (12 pack case)",
+    "unit": "case",
+    "price": 156,
+    "stock": 6,
+    "reserved": 0,
+    "aliases": [
+      "noodles",
+      "noodle"
+    ],
+    "status": "active",
+    "substitute_sku_id": null
+  },
+  {
+    "sku_id": "SKU-SALT-1",
+    "name": "Salt 1 kg (25 pack bag)",
+    "unit": "bag",
+    "price": 375,
+    "stock": 90,
+    "reserved": 0,
+    "aliases": [
+      "namak",
+      "salt",
+      "नमक"
+    ],
+    "status": "active",
+    "substitute_sku_id": null
+  },
+  {
+    "sku_id": "SKU-OLD-BISC",
+    "name": "Old brand biscuits",
+    "unit": "case",
+    "price": 200,
+    "stock": 12,
+    "reserved": 0,
+    "aliases": [
+      "old biscuits"
+    ],
+    "status": "discontinued",
+    "substitute_sku_id": "SKU-PARLEG-12"
+  }
+]

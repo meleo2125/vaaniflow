@@ -1,0 +1,99 @@
+# PLAN: undated work ladder
+
+Naming: **SP1-SP3** are spikes. **M/S/X numbers** (M1, S2, X1...) are PRD requirements.
+
+No calendar. The team builds when time is available. Work is an **ordered ladder of levels**. Every level ends in something demoable, so you can stop after any level and still have a working story.
+The only fixed date: **6 Dec 2026, 11:59 PM IST**: prototype + 1-2 minute demo video. Plan backwards from that in your head: reach **L5 before you record the video**, and record at the end of the highest level you have working. Never start the next level while the current one's acceptance test fails.
+
+Work packages (WP) are tagged with an owner: **A** voice + agent, **B** engine + integrations, **C** clients. Packages in the same level can run in parallel. Do the levels in order.
+
+## Status table (update when a WP is done)
+| WP | Title | Owner | Status | Notes |
+|---|---|---|---|---|
+| SP1 | Voice spike | A | todo | |
+| SP2 | WhatsApp spike | B | todo | |
+| SP3 | Cloud + credits spike | C | todo | |
+
+(Add one row per WP as you finish it, with the PR or commit.)
+
+## L0: Spikes (de-risk before building). Run SP1, SP2, SP3 in parallel. Timebox each at 90 minutes of blocking.
+**SP1 Voice spike (A).** Goal: prove a browser mic can talk to a Live model and call one tool.
+- Do: minimal FastAPI WS + HTML page, stream mic PCM16 16 kHz, play 24 kHz audio, one dummy tool `find_customer`.
+- Resolve and write into `DECISIONS.md`: (1) which model ID works for `LIVE_MODEL` (candidates, in this order: `gemini-3.1-flash-live-preview` (named as the recommended Live model in Google's `gemini-live-api-dev` skill), `gemini-3.8-live`, `gemini-live-2.5-flash-native-audio`; model names and deprecations change often, so list the models your key/project can actually see first; keep the one that does native audio, Hindi-English, barge-in, parallel tool calls), (2) ADK `run_live` vs raw `google-genai`, (3) AI Studio vs Vertex env switch works, (4) region, (5) measured first-audio latency, (6) session limit and whether resumption works.
+- Acceptance: say "Sharma ji ke yahan atta" in Hindi-English, hear a spoken reply, see the tool call logged, interrupt mid-reply and the audio stops.
+- Fallback: if ADK Live is unstable, use raw `google-genai` Live (D-04) and keep the same tool wrappers.
+**SP2 WhatsApp spike (B).** Goal: owner receives a message with Approve/Reject buttons and the tap reaches our backend.
+- Do: Meta developer app, test number, add your own number as recipient, send an interactive button message, webhook via cloudflared/ngrok, log the button reply. Steps in `SETUP.md`.
+- Acceptance: tap Approve on a real phone, backend logs `{approval_id, decision}`.
+- Fallback: Approvals page in `/erp` (already MUST as the non-WhatsApp path). Demo then says "or WhatsApp".
+**SP3 Cloud spike (C).** Goal: the deploy path exists.
+- Do: GCP project, enable APIs, Firestore (Native) + emulator, Secret Manager, deploy a hello FastAPI on Cloud Run with a WebSocket echo, check credit balance after the organisers' credits arrive.
+- Acceptance: public `wss://` echo works from your phone browser.
+- Fallback: run the API locally behind cloudflared for the demo. Cloud deploy becomes a polish item.
+
+## L1: Foundations (contracts to code)
+- **WP-1.1 (B)** Pydantic models for every tool input/output from `contracts/tools.json`; Firestore connector with the `ErpConnector` interface; `scripts/seed.py` loads `SEED_DATA.md` exactly. Acceptance: `pytest` seeds the emulator and reads back customer C-001 with outstanding 33600.
+- **WP-1.2 (B)** Trace emitter (`trace.py`) + Firestore indexes. Acceptance: `emit()` writes an event visible in the emulator UI.
+- **WP-1.3 (A)** Pack loader: YAML to tool registry + policy + lexicon. Acceptance: unit test loads both packs and lists their tools.
+- **WP-1.4 (C)** Web scaffold: Vite + React + TS, routes `/rep`, `/trace`, `/erp`, Firestore SDK configured, shared theme. Acceptance: three routes render, `/erp` Orders list shows seeded orders live.
+
+## L2: Text-mode brain (no audio yet). Fastest way to find logic bugs.
+- **WP-2.1 (B)** Engine core: `find_customer` (rapidfuzz + phonetic + route boost), `find_sku`, `drafts.py`, `validate.py`, `policy.py`, `confidence.py` per `POLICY_RULES.md`. Acceptance: all `TEST_PLAN.md` unit cases U-01..U-20 pass.
+- **WP-2.2 (B)** `commit.py`, `undo.py`, idempotency. Acceptance: U-21..U-30 pass, double confirm writes once.
+- **WP-2.3 (A)** ADK agent with the real prompt and engine-backed tools, driven by **typed text** (`text` event in WS). Acceptance: prompt tests 1-4 and 6-7 from `AGENT_PROMPT.md` pass on the live model with text input.
+- Demoable: a typed conversation places an order; Firestore rows appear.
+
+## L3: Voice on the golden path (the core demo)
+- **WP-3.1 (A)** Gateway audio pump + barge-in + transcription events + `audio.flush`. Acceptance: speak the golden-path first sentence, hear a read-back, interrupt it with a correction, draft updates.
+- **WP-3.2 (C)** `/rep` screen: AudioWorklet capture, playback queue with instant flush, transcript with language tag, draft card with confidence chips, noise meter, state indicator, Undo button. Acceptance: all `ws_protocol.md` server events rendered.
+- **WP-3.3 (C)** `/erp` DistroOS live: Orders, Customers+ledger, Inventory with row flash. Acceptance: a committed order appears with flash and stock/ledger update without reload.
+- Demoable: golden path **without** approval (use a smaller order that stays under the limit).
+
+## L4: Human in the loop (what judges remember)
+- **WP-4.1 (B)** Approvals engine: reserve stock, approval doc, resolve, expire; `POST /api/approvals/{id}/resolve`. Acceptance: U-31..U-40.
+- **WP-4.2 (B)** WhatsApp connector: send interactive buttons, webhook verify + parse, retailer confirmation text in Hindi, undo cancellation text. Acceptance: real phone tap resolves the approval.
+- **WP-4.3 (A)** Async event injection (`inject.py`) so the agent speaks proactively when approval arrives. Acceptance: with the rep silent, tapping Approve makes the agent speak within 3 s and read back.
+- **WP-4.4 (C)** `/erp` Approvals tab with Approve/Reject buttons; `/rep` shows `approval.update` state.
+- Demoable: the **full golden path** from `DEMO_SCRIPT.md`. **This is the minimum for recording the video.**
+
+## L5: Glass box (differentiator) and trust
+- **WP-5.1 (C)** `/trace`: live timeline, actor chips, per-step ms, human-gate highlight, first-audio latency chip, cost per order (ROI meter, S4).
+- **WP-5.2 (A)** Read-back enforcement edge cases, confidence re-ask under noise (S2), undo by voice (S1), duplicate guard conversation (S7).
+- **WP-5.3 (B)** Replay harness `scripts/replay.py` + `noise_mix.py` + voice test set, metrics script that prints the five success metrics (PRD section 7).
+- Demoable: video-ready with trace on screen. Record the demo video here (see `DEMO_SCRIPT.md`).
+
+## L6: Polish and ship
+- **WP-6.1 (C)** Cloud Run deploy, Secret Manager, `.env.example` complete, `make deploy`. Public URL tested on a phone over mobile data.
+- **WP-6.2 (A)** Failure behaviour: session drop/reconnect, WhatsApp down fallback line, Tamil/Hindi greeting variants.
+- **WP-6.3 (B)** Run the Cloudflare `security-audit` skill on this repo (see CLAUDE_CODE_SETUP.md section 7), fix findings that matter, note the rest in the README. README with run instructions, architecture diagram image, test results table (numbers from the metrics script).
+- **WP-6.4 (all)** Submission pack: GitHub repo link, demo video, deck if required, social posts (`SOCIAL_PLAN.md`). Re-check the submission requirements the organisers confirmed.
+
+## L7: Stretch (only after L6 passes; cut first, in this order from the top)
+1. **X1 Delivery & COD pack hot-swap** (A+C): same gateway, `pack=delivery_cod`, `/rep` title and labels change from pack UI config. Tools in `contracts/tools.json#/packs/delivery_cod`. Acceptance: record one delivery + cash collection by voice.
+2. **S5 Voice summary to owner** (B): TTS + ffmpeg to OGG/Opus, send as WhatsApp audio.
+3. **S6 Ops agent in Gemini Enterprise** (A): only if organisers confirmed access (D-11). ADK text agent, deploy to Agent Runtime, register.
+4. **X3 Part-approve** (B), **X2 Second language** (A), **X5 real Tally adapter** (B), **X4 Offline queue** (C).
+
+## Dependencies at a glance
+```
+SP1,SP2,SP3 -> L1 -> L2 -> L3 -> L4 -> L5 -> L6 -> L7
+                     WP-2.3 needs SP1 | WP-4.2 needs SP2 | WP-6.1 needs SP3
+```
+
+## Risks and fallbacks
+| Risk | Signal | Fallback |
+|---|---|---|
+| Live model ID / region confusion | SP1 fails with model-not-found | Use whichever Live model answers; env var only; note in DECISIONS |
+| ADK Live bidi instability | dropped streams, no tool calls | Raw `google-genai` Live with same tool wrappers (D-04) |
+| Hinglish numbers misheard | wrong qty in tests | Confidence re-ask (S2), read-back always, digit-by-digit spelling |
+| WhatsApp setup blocked | no recipient/permission | `/erp` Approvals page + say so in the video |
+| Credits not available | billing errors | AI Studio key for dev; ask organisers; keep cost low (short sessions, 10 min cap) |
+| Session cap (about 10 min) | disconnect mid-demo | Keep sessions short; resumption; re-inject draft on reconnect |
+| Demo data dirty after a take | duplicate guard fires | `POST /api/seed/reset` before every take |
+| Noisy room during recording | bad transcripts | Record in a quiet room with a headset, show the noisy test in the replay metrics instead |
+
+## Rules of the ladder
+1. Do not start level N+1 until level N's acceptance passes on the golden path.
+2. If a WP takes more than 90 minutes blocked, use its fallback and write the decision in `DECISIONS.md`.
+3. Update the status table in the same commit as the work.
+4. Recording the video takes priority over any L7 item.

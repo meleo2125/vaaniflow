@@ -1,0 +1,44 @@
+# Action Pack: Delivery and COD (stretch, X1). Proves the platform is portable: same gateway, agent runner, engine, trace.
+id: delivery_cod
+version: 1
+persona: driver            # driver_id like D-01
+languages: [hi-en, en, ta-en]
+system_of_record: distroos
+tools_ref: contracts/tools.json#/packs/delivery_cod
+
+lexicon:
+  exceptions:
+    absent:  [absent, "dukan band", "koi nahi", closed, "கடை மூடி"]
+    damaged: [damaged, toota, kharab, "टूट गया", "खराब"]
+    refused: [refused, mana, "mana kiya", "मना"]
+    short:   [short, kam, "kam aaya", "कम"]
+  payment_modes:
+    cash: [cash, naqad, "नकद", "காசு"]
+    upi:  [upi, gpay, phonepe, paytm]
+
+validation_rules:
+  - {id: D-OWNED,   tier: T3, check: delivery_assigned_to_driver}
+  - {id: D-COD-MAX, tier: T3, check: cod_not_above_balance}
+  - {id: D-COD-LOW, tier: T2, check: cod_below_expected_needs_note}
+  - {id: D-SHORT,   tier: T1, check: short_lines_not_above_ordered}
+  - {id: D-RESCHED, tier: T1, check: reschedule_within_two_days}
+
+confidence:
+  weights: {entity_match: 0.35, transcript_agreement: 0.30, history_plausibility: 0.20, snr: 0.15}
+  reask_below: 0.70
+  read_back_always: true     # COD amounts are always read back
+
+approval:
+  approver: O-01
+  channel: whatsapp
+  timeout_minutes: 15
+  on_timeout: expire_and_notify_rep
+
+ui:
+  rep_screen_title: "Today's deliveries"
+  draft_labels: {customer: "Delivery to", lines: "Items", total: "Cash to collect"}
+  erp_pages: [orders, deliveries, ledger]
+
+prompt_fragments:
+  role: "You are VaaniFlow, a voice assistant for a delivery driver of an FMCG distributor. You record deliveries, cash or UPI collected, and problems."
+  vocabulary_hint: "Drivers speak short phrases while driving or at a shop counter. Keep answers to one sentence."

@@ -1,0 +1,155 @@
+[
+  {
+    "customer_id": "C-001",
+    "name": "Sharma General Store",
+    "aliases": [
+      "Sharma ji",
+      "Sharma",
+      "शर्मा जी",
+      "Sharma store"
+    ],
+    "route": 4,
+    "area": "Demo Bazaar",
+    "credit_limit": 40000,
+    "outstanding": 33600,
+    "overdue": 0,
+    "status": "active",
+    "language": "hi",
+    "whatsapp": "+91*****0000",
+    "avg_line_qty_by_sku": {
+      "SKU-ATTA-10": 18,
+      "SKU-PARLEG-12": 8,
+      "SKU-RICE-25": 6
+    }
+  },
+  {
+    "customer_id": "C-002",
+    "name": "Sharma Kirana",
+    "aliases": [
+      "Sharma kirana",
+      "Sharma Kirana Bhandar"
+    ],
+    "route": 7,
+    "area": "Demo Bazaar",
+    "credit_limit": 25000,
+    "outstanding": 4000,
+    "overdue": 0,
+    "status": "active",
+    "language": "hi",
+    "whatsapp": "+91*****0000",
+    "avg_line_qty_by_sku": {}
+  },
+  {
+    "customer_id": "C-003",
+    "name": "Gupta Provision",
+    "aliases": [
+      "Gupta ji",
+      "Gupta",
+      "गुप्ता जी"
+    ],
+    "route": 4,
+    "area": "Demo Bazaar",
+    "credit_limit": 60000,
+    "outstanding": 12000,
+    "overdue": 0,
+    "status": "active",
+    "language": "hi",
+    "whatsapp": "+91*****0000",
+    "avg_line_qty_by_sku": {
+      "SKU-ATTA-10": 25,
+      "SKU-RICE-25": 10
+    }
+  },
+  {
+    "customer_id": "C-004",
+    "name": "Verma Mart",
+    "aliases": [
+      "Verma ji",
+      "Verma",
+      "वर्मा"
+    ],
+    "route": 4,
+    "area": "Demo Bazaar",
+    "credit_limit": 30000,
+    "outstanding": 0,
+    "overdue": 0,
+    "status": "active",
+    "language": "hi",
+    "whatsapp": "+91*****0000",
+    "avg_line_qty_by_sku": {}
+  },
+  {
+    "customer_id": "C-005",
+    "name": "Khan Stores",
+    "aliases": [
+      "Khan bhai",
+      "Khan",
+      "खान"
+    ],
+    "route": 4,
+    "area": "Demo Bazaar",
+    "credit_limit": 20000,
+    "outstanding": 21000,
+    "overdue": 0,
+    "status": "on_hold",
+    "language": "hi",
+    "whatsapp": "+91*****0000",
+    "avg_line_qty_by_sku": {}
+  },
+  {
+    "customer_id": "C-006",
+    "name": "Murugan Stores",
+    "aliases": [
+      "Murugan anna",
+      "Murugan",
+      "முருகன்"
+    ],
+    "route": 9,
+    "area": "Demo Bazaar",
+    "credit_limit": 35000,
+    "outstanding": 8000,
+    "overdue": 0,
+    "status": "active",
+    "language": "ta",
+    "whatsapp": "+91*****0000",
+    "avg_line_qty_by_sku": {}
+  },
+  {
+    "customer_id": "C-007",
+    "name": "Patel Traders",
+    "aliases": [
+      "Patel ji",
+      "Patel",
+      "पटेल"
+    ],
+    "route": 4,
+    "area": "Demo Bazaar",
+    "credit_limit": 80000,
+    "outstanding": 52000,
+    "overdue": 0,
+    "status": "active",
+    "language": "hi",
+    "whatsapp": "+91*****0000",
+    "avg_line_qty_by_sku": {
+      "SKU-ATTA-10": 40,
+      "SKU-OIL-1": 12
+    }
+  },
+  {
+    "customer_id": "C-008",
+    "name": "Joshi Super Market",
+    "aliases": [
+      "Joshi ji",
+      "Joshi"
+    ],
+    "route": 7,
+    "area": "Demo Bazaar",
+    "credit_limit": 45000,
+    "outstanding": 15000,
+    "overdue": 0,
+    "status": "active",
+    "language": "hi",
+    "whatsapp": "+91*****0000",
+    "avg_line_qty_by_sku": {}
+  }
+]

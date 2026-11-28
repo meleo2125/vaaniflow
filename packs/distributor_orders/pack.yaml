@@ -1,0 +1,51 @@
+# Action Pack: Distributor Orders (primary, golden path)
+# A pack = tools + lexicon + policy + prompt fragments + UI labels. The engine and gateway are pack-agnostic.
+id: distributor_orders
+version: 1
+persona: rep               # rep_id like R-01
+languages: [hi-en, en, ta-en]
+system_of_record: distroos # Firestore mock ERP
+tools_ref: contracts/tools.json#/packs/distributor_orders
+
+lexicon:
+  customers:
+    # aliases are seeded in seed/customers.json; this list is only the phonetic-normalisation rules
+    normalise: [strip_honorifics, collapse_vowels, devanagari_to_latin]
+    honorifics: [ji, sahab, bhai, anna, ayya, seth, sheth]
+  units:
+    bag:    [bag, bori, bora, thaila, "बैग", "बोरी", "பை"]
+    case:   [case, peti, carton, box, dabba, "पेटी", "केस"]
+    carton: [carton, katta]
+  numbers:
+    # model handles Hindi/Tamil numerals; engine only sanity-checks the integer it gets
+    max_qty_per_line: 500
+
+validation_rules:        # see docs/POLICY_RULES.md for the full table
+  - {id: P-STOCK,   tier: T1, check: stock_available}
+  - {id: P-PRICE,   tier: T1, check: price_matches_master}
+  - {id: P-HOLD,    tier: T3, check: customer_not_on_hold}
+  - {id: P-DISC,    tier: T3, check: sku_not_discontinued}
+  - {id: P-DUP,     tier: T2, check: no_similar_order_within_minutes, params: {minutes: 30}}
+  - {id: P-CREDIT,  tier: T2, check: projected_within_credit_limit}
+  - {id: P-VALUE,   tier: T2, check: order_total_below, params: {rupees: 50000}}
+  - {id: P-ANOM,    tier: T2, check: qty_within_history_multiple, params: {multiple: 5}}
+
+confidence:
+  weights: {entity_match: 0.35, transcript_agreement: 0.30, history_plausibility: 0.20, snr: 0.15}
+  reask_below: 0.70
+  read_back_always: true
+
+approval:
+  approver: O-01
+  channel: whatsapp
+  timeout_minutes: 15
+  on_timeout: expire_and_notify_rep
+
+ui:
+  rep_screen_title: "Today's route"
+  draft_labels: {customer: "Retailer", lines: "Items", total: "Order total"}
+  erp_pages: [orders, customers, stock, approvals]
+
+prompt_fragments:
+  role: "You are VaaniFlow, a voice assistant for a field sales rep of an FMCG distributor. You take retailer orders."
+  vocabulary_hint: "Products are packs of atta, rice, dal, oil, biscuits, tea, soap sold in bags and cases."

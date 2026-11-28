@@ -1,0 +1,68 @@
+[
+  {
+    "order_id": "A-0901",
+    "customer_id": "C-003",
+    "driver_id": "D-01",
+    "lines": [
+      {
+        "sku_id": "SKU-ATTA-10",
+        "qty": 10,
+        "price": 420,
+        "line_total": 4200
+      },
+      {
+        "sku_id": "SKU-DAL-5",
+        "qty": 5,
+        "price": 640,
+        "line_total": 3200
+      }
+    ],
+    "total": 7400,
+    "cod_expected": 7400,
+    "status": "assigned"
+  },
+  {
+    "order_id": "A-0902",
+    "customer_id": "C-004",
+    "driver_id": "D-01",
+    "lines": [
+      {
+        "sku_id": "SKU-SOAP-4",
+        "qty": 2,
+        "price": 960,
+        "line_total": 1920
+      },
+      {
+        "sku_id": "SKU-SALT-1",
+        "qty": 4,
+        "price": 375,
+        "line_total": 1500
+      }
+    ],
+    "total": 3420,
+    "cod_expected": 3420,
+    "status": "assigned"
+  },
+  {
+    "order_id": "A-0903",
+    "customer_id": "C-007",
+    "driver_id": "D-01",
+    "lines": [
+      {
+        "sku_id": "SKU-OIL-1",
+        "qty": 10,
+        "price": 1380,
+        "line_total": 13800
+      },
+      {
+        "sku_id": "SKU-TEA-250",
+        "qty": 1,
+        "price": 1560,
+        "line_total": 1560
+      }
+    ],
+    "total": 15360,
+    "cod_expected": 5000,
+    "status": "assigned"
+  }
+]
