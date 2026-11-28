@@ -20,8 +20,8 @@ class ErpConnector(Protocol):
 
 
 class FirestoreConnector:
-    def __init__(self, project: str) -> None:
-        self._client = Client(project=project)
+    def __init__(self, project: str, *, client: Client | None = None) -> None:
+        self._client = client if client is not None else Client(project=project)
 
     def get_customer(self, customer_id: str) -> Record | None:
         return self._get("customers", customer_id, "customer_id")

@@ -119,3 +119,29 @@ thead th {
 tbody tr { border-top: 1px solid var(--line); }
 tbody tr:hover { background: #f5faf8; }
 .amount { text-align: right; font-variant-numeric: tabular-nums; }
+
+.rep-panel { max-width: 46rem; padding: 1.25rem; }
+.rep-form label, .rep-conversation strong { display: block; font-weight: 650; }
+.rep-form > div { display: flex; flex-wrap: wrap; gap: .625rem; margin-top: .5rem; }
+.rep-form input {
+  flex: 1 1 15rem;
+  min-width: 0;
+  padding: .625rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  font: inherit;
+}
+.rep-form button, .rep-stop {
+  padding: .625rem .875rem;
+  border: 1px solid var(--accent);
+  border-radius: .5rem;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+}
+.rep-stop { background: #fff; color: var(--accent); }
+.rep-form button:disabled { opacity: .55; }
+.rep-conversation { list-style: none; padding: 0; margin: 0 0 1rem; }
+.rep-conversation li { padding-block: .625rem; border-bottom: 1px solid var(--line); }
+.rep-conversation p { margin: .25rem 0 0; overflow-wrap: anywhere; }
+.rep-feedback { margin: .75rem 0 0; color: var(--muted); }
