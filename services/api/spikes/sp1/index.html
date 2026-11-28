@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VaaniFlow SP1 voice spike</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 16px; max-width: 900px; }
+  button { font-size: 14px; padding: 6px 12px; margin-right: 6px; }
+  #cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+  pre { background: #f3f3f3; padding: 8px; height: 220px; overflow: auto; margin: 4px 0; white-space: pre-wrap; }
+  .k { color: #555; } .big { font-size: 18px; font-weight: 600; }
+  #bar { height: 8px; background: #ddd; width: 200px; display: inline-block; vertical-align: middle; }
+  #lvl { height: 8px; background: #3a3; width: 0; }
+</style>
+</head>
+<body>
+<h3>SP1 voice spike <span id="meta" class="k"></span></h3>
+<p>
+  <button id="start">Start mic</button><button id="stop" disabled>Stop</button>
+  <button id="resume" disabled>Test session resume (raw only)</button>
+  VAD threshold <input id="thr" type="range" min="0.005" max="0.1" step="0.005" value="0.02">
+  <span id="bar"><div id="lvl"></div></span> <span id="state" class="k">idle</span>
+</p>
+<p>Use headphones, otherwise the speaker triggers the interrupt detector.
+   <input id="txt" placeholder="typed fallback" size="40"><button id="send">Send text</button></p>
+<p class="big">first audio: <span id="fa">-</span> ms &nbsp; median of last 10: <span id="med">-</span> ms
+   &nbsp; interrupt to flush: <span id="intr">-</span> ms</p>
+<p class="k">turns: <span id="turns">-</span> &nbsp; usage: <span id="usage">-</span></p>
+<div id="cols">
+  <div>You (input transcription)<pre id="tu"></pre>Agent (output transcription)<pre id="ta"></pre></div>
+  <div>Tool calls and events<pre id="tl"></pre></div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const IN_RATE = 16000, OUT_RATE = 24000, HANG_MS = 700;
+let ws, micCtx, playCtx, node, stream;
+let nextTime = 0, sources = [];
+let speaking = false, lastVoiced = 0, voicedSince = 0, onsetWhilePlaying = null;
+const firstAudio = [];
+
+function line(el, text) { const e = $(el); e.textContent += text + "\n"; e.scrollTop = e.scrollHeight; }
+function median(a) { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+
+const WORKLET = `
+class Cap extends AudioWorkletProcessor {
+  constructor() { super(); this.buf = []; this.pos = 0; }
+  process(inputs) {
+    const ch = inputs[0][0]; if (!ch) return true;
+    const ratio = sampleRate / ${IN_RATE};
+    for (let i = 0; i < ch.length; i++) this.buf.push(ch[i]);
+    const need = Math.floor(0.04 * ${IN_RATE}) * ratio;   // 40 ms of input rate
+    while (this.buf.length >= need) {
+      const n = Math.floor(0.04 * ${IN_RATE}), out = new Int16Array(n); let sq = 0;
+      for (let i = 0; i < n; i++) {
+        const a = Math.floor(i * ratio), b = Math.min(Math.floor((i + 1) * ratio), this.buf.length);
+        let s = 0, c = 0; for (let j = a; j < Math.max(b, a + 1); j++) { s += this.buf[j]; c++; }
+        const v = Math.max(-1, Math.min(1, s / c)); sq += v * v; out[i] = v * 32767;
+      }
+      this.buf.splice(0, Math.floor(n * ratio));
+      this.port.postMessage({ pcm: out.buffer, rms: Math.sqrt(sq / n) }, [out.buffer]);
+    }
+    return true;
+  }
+}
+registerProcessor('cap', Cap);`;
+
+function playing() { return sources.length > 0 || (playCtx && nextTime > playCtx.currentTime); }
+
+function flushPlayback() {
+  sources.forEach((s) => { try { s.stop(); } catch (e) {} });
+  sources = []; nextTime = 0;
+}
+
+function enqueue(buf) {
+  const i16 = new Int16Array(buf), f = new Float32Array(i16.length);
+  for (let i = 0; i < i16.length; i++) f[i] = i16[i] / 32768;
+  const ab = playCtx.createBuffer(1, f.length, OUT_RATE); ab.copyToChannel(f, 0);
+  const src = playCtx.createBufferSource(); src.buffer = ab; src.connect(playCtx.destination);
+  nextTime = Math.max(nextTime, playCtx.currentTime + 0.02);
+  src.start(nextTime); nextTime += ab.duration;
+  sources.push(src); src.onended = () => { sources = sources.filter((x) => x !== src); };
+}
+
+function onMic(rms, pcm) {
+  $("lvl").style.width = Math.min(100, rms * 800) + "%";
+  const thr = parseFloat($("thr").value), now = Date.now(), voiced = rms > thr;
+  if (voiced) {
+    lastVoiced = now;
+    if (!speaking) { speaking = true; voicedSince = performance.now();
+      if (playing() && onsetWhilePlaying === null) onsetWhilePlaying = performance.now(); }
+  } else if (speaking && now - lastVoiced > HANG_MS) {
+    speaking = false; onsetWhilePlaying = null;
+    ws.send(JSON.stringify({ type: "speech_end", client_ts: now, last_voiced_ts: lastVoiced }));
+  }
+  if (ws && ws.readyState === 1) ws.send(pcm);
+}
+
+async function start() {
+  playCtx = new AudioContext({ sampleRate: OUT_RATE }); await playCtx.resume();
+  stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  micCtx = new AudioContext(); await micCtx.resume();
+  const url = URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" }));
+  await micCtx.audioWorklet.addModule(url);
+  node = new AudioWorkletNode(micCtx, "cap");
+  node.port.onmessage = (e) => onMic(e.data.rms, e.data.pcm);
+  micCtx.createMediaStreamSource(stream).connect(node);
+  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  ws.binaryType = "arraybuffer";
+  ws.onmessage = (m) => {
+    if (typeof m.data !== "string") { enqueue(m.data); $("state").textContent = "speaking"; return; }
+    const ev = JSON.parse(m.data);
+    switch (ev.type) {
+      case "session.ready": $("meta").textContent = `[${ev.variant} | ${ev.model}]`; line("tl", "session.ready " + JSON.stringify(ev)); break;
+      case "transcript.user": $("tu").textContent += ev.text; break;
+      case "transcript.agent": $("ta").textContent += ev.text; break;
+      case "state": $("state").textContent = ev.value; $("tu").textContent += "\n"; $("ta").textContent += "\n"; break;
+      case "audio.flush": {
+        const t0 = onsetWhilePlaying; flushPlayback();
+        if (t0 !== null) { $("intr").textContent = Math.round(performance.now() - t0); onsetWhilePlaying = null; }
+        line("tl", "audio.flush (interrupted)"); break; }
+      case "latency":
+        firstAudio.push(ev.first_audio_ms); if (firstAudio.length > 10) firstAudio.shift();
+        $("fa").textContent = ev.first_audio_ms; $("med").textContent = Math.round(median(firstAudio)) + ` (n=${firstAudio.length})`;
+        $("turns").textContent = firstAudio.join(", "); line("tl", "latency " + JSON.stringify(ev)); break;
+      case "usage": $("usage").textContent = JSON.stringify(ev); break;
+      case "tool.call": line("tl", `TOOL CALL batch=${ev.n_in_batch} ` + JSON.stringify(ev.names) + " " + JSON.stringify(ev.args)); break;
+      case "tool.result": line("tl", "tool.result " + JSON.stringify(ev.results)); break;
+      default: line("tl", JSON.stringify(ev));
+    }
+  };
+  ws.onclose = () => { line("tl", "ws closed"); stop(); };
+  $("start").disabled = true; $("stop").disabled = false; $("resume").disabled = false;
+}
+
+function stop() {
+  try { ws && ws.send(JSON.stringify({ type: "stop" })); ws && ws.close(); } catch (e) {}
+  stream && stream.getTracks().forEach((t) => t.stop());
+  micCtx && micCtx.close(); playCtx && playCtx.close(); flushPlayback();
+  $("start").disabled = false; $("stop").disabled = true; $("resume").disabled = true;
+}
+
+$("start").onclick = start; $("stop").onclick = stop;
+$("resume").onclick = () => ws.send(JSON.stringify({ type: "resume" }));
+$("send").onclick = () => { ws.send(JSON.stringify({ type: "text", text: $("txt").value })); $("txt").value = ""; };
+</script>
+</body>
+</html>
