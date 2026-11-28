@@ -34,7 +34,9 @@ SP3_SERVICE=vaaniflow-sp3
 SP3_RUNTIME="vaaniflow-sp3-runtime@${SP3_PROJECT}.iam.gserviceaccount.com"
 SP3_FIRESTORE_IAM="title=sp3-default-firestore,expression=resource.name == 'projects/${SP3_PROJECT}/databases/(default)'"
 SP3_PROJECT_NUMBER="$(gcloud projects describe "$SP3_PROJECT" --format='value(projectNumber)')"
-SP3_SECRET_IAM="title=sp3-secret-access,expression=resource.name == 'projects/${SP3_PROJECT_NUMBER}/secrets/vaaniflow-sp3-demo-token' || resource.name == 'projects/${SP3_PROJECT_NUMBER}/secrets/vaaniflow-sp3-demo-token/versions/1' || resource.name == 'projects/${SP3_PROJECT_NUMBER}/secrets/vaaniflow-sp3-google-api-key' || resource.name == 'projects/${SP3_PROJECT_NUMBER}/secrets/vaaniflow-sp3-google-api-key/versions/1'"
+SP3_SECRET_IAM="title=sp3-secret-access,expression=resource.name == 'projects/${SP3_PROJECT_NUMBER}/secrets/vaaniflow-sp3-demo-token/versions/1' || resource.name == 'projects/${SP3_PROJECT_NUMBER}/secrets/vaaniflow-sp3-google-api-key/versions/1'"
+SP3_SOURCE_BUCKET="run-sources-${SP3_PROJECT}-${SP3_REGION}"
+SP3_BUILD_IAM="title=sp3-build-source,expression=resource.type == 'storage.googleapis.com/Object' && resource.name.startsWith('projects/_/buckets/${SP3_SOURCE_BUCKET}/objects/services/${SP3_SERVICE}/')"
 ```
 
 If sign-in or billing needs action, run `gcloud auth login` and check `gcloud billing projects describe "$SP3_PROJECT" --format='value(billingEnabled)'`. To activate billing yourself, select an account from `gcloud billing accounts list --filter=open=true` and run `gcloud billing projects link "$SP3_PROJECT" --billing-account=BILLING_ACCOUNT_ID`.
@@ -54,10 +56,10 @@ In your own terminal, enter each value at its hidden prompt. Each command stream
 gcloud projects add-iam-policy-binding "$SP3_PROJECT" --member="serviceAccount:$SP3_RUNTIME" --role=roles/secretmanager.secretAccessor --condition="$SP3_SECRET_IAM"
 ```
 
-Check the default Cloud Build identity using `gcloud builds get-default-service-account --project="$SP3_PROJECT" --region="$SP3_REGION"`. If it lacks the documented Cloud Run Builder role, use its returned email as `SP3_BUILD_SA` and grant the role for this build. Record whether the role was added by SP3 so cleanup can reverse it. [Cloud Run source deployment](https://docs.cloud.google.com/run/docs/deploying-source-code)
+Check the default Cloud Build identity using `gcloud builds get-default-service-account --project="$SP3_PROJECT" --region="$SP3_REGION"` and use its returned email as `SP3_BUILD_SA`. In the spike project its existing Editor role included every permission in Cloud Run Builder except `storage.objects.get`. The additional grant below permits reads of build archives under the SP3 source prefix in the regional staging bucket. [Cloud Run source deployment](https://docs.cloud.google.com/run/docs/deploying-source-code)
 
 ```bash
-gcloud projects add-iam-policy-binding "$SP3_PROJECT" --member="serviceAccount:$SP3_BUILD_SA" --role=roles/run.builder --condition=None
+gcloud projects add-iam-policy-binding "$SP3_PROJECT" --member="serviceAccount:$SP3_BUILD_SA" --role=roles/storage.objectViewer --condition="$SP3_BUILD_IAM" --format=none
 ```
 
 Source deploy uses the Dockerfile in this folder. The upload and image allowlists contain only its three build files. Cloud Run source deploy can create the `cloud-run-source-deploy` Artifact Registry repository and its regional `run-sources-*` staging bucket. Check current resources first so cleanup can identify which were created by SP3.
@@ -66,8 +68,9 @@ Source deploy uses the Dockerfile in this folder. The upload and image allowlist
 gcloud run deploy "$SP3_SERVICE" --project="$SP3_PROJECT" --region="$SP3_REGION" \
   --source=services/api/spikes/sp3 --allow-unauthenticated --service-account="$SP3_RUNTIME" \
   --cpu=1 --memory=512Mi --cpu-throttling --min=0 --max=2 --timeout=3600 --session-affinity \
-  --set-env-vars="LIVE_MODEL=$SP3_MODEL" \
-  --set-secrets=DEMO_TOKEN=vaaniflow-sp3-demo-token:1,GOOGLE_API_KEY=vaaniflow-sp3-google-api-key:1
+  --no-deploy-health-check --set-env-vars="LIVE_MODEL=$SP3_MODEL" \
+  --set-secrets=DEMO_TOKEN=vaaniflow-sp3-demo-token:1,GOOGLE_API_KEY=vaaniflow-sp3-google-api-key:1 \
+  --quiet
 
 SP3_URL="$(gcloud run services describe "$SP3_SERVICE" --project="$SP3_PROJECT" --region="$SP3_REGION" --format='value(status.url)')"
 ```
@@ -125,5 +128,5 @@ If SP3 created the entire source-deploy repository or staging bucket, delete it 
 gcloud artifacts repositories delete cloud-run-source-deploy --project="$SP3_PROJECT" --location="$SP3_REGION"
 gcloud storage buckets update "gs://$SP3_SOURCE_BUCKET" --project="$SP3_PROJECT" --clear-soft-delete
 gcloud storage rm --recursive "gs://$SP3_SOURCE_BUCKET" --project="$SP3_PROJECT"
-gcloud projects remove-iam-policy-binding "$SP3_PROJECT" --member="serviceAccount:$SP3_BUILD_SA" --role=roles/run.builder --condition=None
+gcloud projects remove-iam-policy-binding "$SP3_PROJECT" --member="serviceAccount:$SP3_BUILD_SA" --role=roles/storage.objectViewer --condition="$SP3_BUILD_IAM"
 ```

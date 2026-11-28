@@ -84,6 +84,7 @@ async def hold(ws_url: str, headers: dict[str, str]) -> bool:
     try:
         async with connect(ws_url, additional_headers=headers, compression=None) as ws:
             started = perf_counter()
+            report("hold_started", duration_s=HOLD_SECONDS, frames=total)
             sender = asyncio.create_task(send_frames())
             receiver = asyncio.create_task(receive_frames())
             try:
@@ -97,17 +98,21 @@ async def hold(ws_url: str, headers: dict[str, str]) -> bool:
                 sender.cancel()
                 receiver.cancel()
                 await asyncio.gather(sender, receiver, return_exceptions=True)
+    except asyncio.CancelledError:
+        result = {"error": "interrupted"}
+        raise
     except Exception as exc:
         result = failure(exc)
-    report(
-        "hold",
-        stayed_up=not result,
-        elapsed_s=round(perf_counter() - started, 2),
-        sent=sent,
-        received=received,
-        max_send_lag_ms=round(max_send_lag * 1000, 2),
-        **result,
-    )
+    finally:
+        report(
+            "hold",
+            stayed_up=not result,
+            elapsed_s=round(perf_counter() - started, 2),
+            sent=sent,
+            received=received,
+            max_send_lag_ms=round(max_send_lag * 1000, 2),
+            **result,
+        )
     return not result
 
 
@@ -186,6 +191,8 @@ def main() -> int:
             parser.error("DEMO_TOKEN is required")
     try:
         return 0 if asyncio.run(run(args.base_url.rstrip("/"), args.probe, token)) else 1
+    except KeyboardInterrupt:
+        return 130
     except Exception as exc:
         report(args.probe, **failure(exc))
         return 1

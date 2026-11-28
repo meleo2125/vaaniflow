@@ -13,7 +13,7 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from google import genai
 from google.cloud.firestore import AsyncClient
-from google.genai import types
+from google.genai import errors, types
 from starlette.requests import HTTPConnection
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -110,6 +110,10 @@ async def live_probe(ws: WebSocket) -> None:
             result = {"error": "live_no_audio"}
     except TimeoutError:
         result = {"error": "live_timeout"}
+    except errors.APIError as exc:
+        result = {"error": "live_upstream_failed", "kind": type(exc).__name__}
+        if isinstance(exc.code, int):
+            result["upstream_code"] = exc.code
     except Exception as exc:
         result = {"error": "live_upstream_failed", "kind": type(exc).__name__}
     try:

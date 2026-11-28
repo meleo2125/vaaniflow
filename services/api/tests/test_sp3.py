@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
-from google.genai import types
+from google.genai import errors, types
 from starlette.websockets import WebSocketDisconnect
 
 from spikes.sp3 import main
@@ -60,6 +60,15 @@ def test_live_probe(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None
         assert ws.receive_json() == timing
         assert ws.receive()["code"] == 1000
     upstream.assert_awaited_once()
+
+    upstream.side_effect = errors.APIError(1008, {"message": "synthetic upstream error body"})
+    with client.websocket_connect("/ws/live-probe", headers=AUTH) as ws:
+        assert ws.receive_json() == {
+            "error": "live_upstream_failed",
+            "kind": "APIError",
+            "upstream_code": 1008,
+        }
+        assert ws.receive()["code"] == 1011
 
 
 async def test_live_timing_uses_first_audio(monkeypatch: pytest.MonkeyPatch) -> None:
