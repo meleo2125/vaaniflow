@@ -47,6 +47,7 @@ scripts/         replay.py (feed WAV into the gateway), seed.py, noise_mix.py
 - Secrets only in `.env` (git-ignored) or Secret Manager. Never commit tokens, phone numbers or keys.
 - Data is synthetic. Never use employer, client or real customer data.
 - Commits: small, imperative, one concern each. Branch per work package: `wp-<id>-<slug>`.
+- Commit messages and PR descriptions contain no AI attribution. Omit `Co-Authored-By` lines naming an AI tool, `Claude-Session` lines, `Generated with` lines, and session links. The human committer is the author.
 
 ## Working style (applies to every session)
 - Think before coding: state assumptions, and ask when a requirement is ambiguous instead of guessing.

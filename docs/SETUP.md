@@ -10,6 +10,7 @@ Do these once. Items marked **(human)** need a person with an account. Everythin
 
 ## 1. Tools (laptop)
 Python 3.12, `uv`, Node 20+, `gcloud` CLI, Firebase CLI (`firebase-tools`), `ffmpeg`, `cloudflared` (or `ngrok`), git.
+Run `git config core.hooksPath .githooks` once per clone from the repository root.
 
 ## 2. Environment variables (`.env`, git-ignored; copy from `.env.example`)
 ```
