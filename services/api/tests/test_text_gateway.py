@@ -54,9 +54,9 @@ class ScriptedLive:
     async def send_realtime_input(self, *, text: str) -> None:
         turns = {
             "Sharma": [[("find_customer", {"query": "Sharma"})]],
-            "Sharma ji 5 bag 10 kilo atta": [
+            "Sharmaji 5 bag 10 kilo atta": [
                 [
-                    ("find_customer", {"query": "Sharma ji"}),
+                    ("find_customer", {"query": "Sharmaji"}),
                     ("find_sku", {"query": "10 kilo atta"}),
                 ],
                 [("upsert_draft", {"customer_id": "C-001", "lines": [{"sku_id": ATTA, "qty": 5}]})],
@@ -120,6 +120,39 @@ def test_ws_rejects_missing_demo_auth(monkeypatch: pytest.MonkeyPatch) -> None:
     assert error.value.code == 1008
 
 
+def test_empty_catalog_explains_how_to_seed(monkeypatch: pytest.MonkeyPatch) -> None:
+    try:
+        with socket.create_connection(("127.0.0.1", 8081), timeout=1):
+            pass
+    except OSError as exc:
+        pytest.skip(f"Local Firestore emulator on port 8081 unavailable ({exc.strerror})")
+
+    monkeypatch.setenv("FIRESTORE_EMULATOR_HOST", "127.0.0.1:8081")
+    monkeypatch.setenv("GCP_PROJECT_ID", f"demo-empty-{uuid4().hex[:12]}")
+    monkeypatch.setenv("DEMO_TOKEN", "synthetic-test")
+    monkeypatch.setenv("LIVE_MODEL", "scripted-live")
+
+    @asynccontextmanager
+    async def fail_if_opened(*args: object) -> AsyncIterator[ScriptedLive]:
+        pytest.fail("An empty catalog must be caught before contacting the model.")
+        yield ScriptedLive()
+
+    monkeypatch.setattr(gateway, "open_live", fail_if_opened)
+    with (
+        TestClient(app) as client,
+        client.websocket_connect(
+            f"/ws/rep?session_id={uuid4()}&rep_id=R-01&pack=distributor_orders",
+            headers={"X-Demo-Token": "synthetic-test"},
+        ) as ws,
+    ):
+        ws.send_json(
+            {"type": "start", "pack": "distributor_orders", "rep_id": "R-01", "device": "test"}
+        )
+        event = ws.receive_json()
+        assert event["type"] == "error" and event["code"] == "NOT_FOUND"
+        assert "scripts/seed.py" in event["message"]
+
+
 def test_typed_turns_require_readback_and_real_yes(monkeypatch: pytest.MonkeyPatch) -> None:
     try:
         with socket.create_connection(("127.0.0.1", 8081), timeout=1):
@@ -165,7 +198,8 @@ def test_typed_turns_require_readback_and_real_yes(monkeypatch: pytest.MonkeyPat
         assert live.responses["find_customer"][-1]["data"]["needs_disambiguation"]
         turn("haan")
         assert live.responses["confirm_order"][-1]["code"] == "READBACK_REQUIRED"
-        turn("Sharma ji 5 bag 10 kilo atta")
+        turn("Sharmaji 5 bag 10 kilo atta")
+        assert live.responses["find_customer"][-1]["ok"]
         assert live.responses["validate_draft"][-1]["data"]["low_confidence_slots"] == []
         turn("haan")
         assert live.responses["confirm_order"][-1]["code"] == "READBACK_REQUIRED"

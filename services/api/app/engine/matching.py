@@ -107,7 +107,8 @@ def _rank(
         return []
     query_form = _forms(pack, query, customer=customer)
     honorifics = pack.lexicon.get("customers", {}).get("honorifics", []) if customer else []
-    anchors = set(query_form) - {phonetic(word) for word in honorifics}
+    honorific_forms = {phonetic(word) for word in honorifics}
+    anchors = set(query_form) - honorific_forms
     cutoff = pack.matching.fuzzy_score_cutoff if pack.matching else 0.0
     matches = []
     for record in records:
@@ -118,11 +119,14 @@ def _rank(
         for alias in [record["name"], *aliases]:
             words = tokens(alias)
             form = _forms(pack, words, customer=customer)
-            full = query_form == form
+            joined_honorific = (
+                len(form) > 1 and form[-1] in honorific_forms and query_form == ("".join(form),)
+            )
+            full = query_form == form or joined_honorific
             partial = len(query) == 1 and query_form[0] in form
             if full or partial:
                 # Score the matched span so a shared surname or size-less product stays ambiguous.
-                matched = form if full else (query_form[0],)
+                matched = form if full and not joined_honorific else (query_form[0],)
                 score = max(score, fuzz.ratio(" ".join(query_form), " ".join(matched)) / 100)
                 exact = exact or query == words
             elif contains(form, query_form) or (
@@ -175,11 +179,8 @@ def rank_skus(
 def spoken_alias(transcript: str, name: str, aliases: list[str]) -> str | None:
     words = tuple(phonetic(word) for word in tokens(transcript))
     ordered = sorted([name, *aliases], key=lambda alias: -len(tokens(alias)))
-    return next(
-        (
-            alias
-            for alias in ordered
-            if contains(words, tuple(phonetic(word) for word in tokens(alias)))
-        ),
-        None,
-    )
+    for alias in ordered:
+        phrase = tuple(phonetic(word) for word in tokens(alias))
+        if contains(words, phrase) or (len(phrase) > 1 and "".join(phrase) in words):
+            return alias
+    return None

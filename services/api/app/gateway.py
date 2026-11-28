@@ -88,7 +88,9 @@ class TypedSession:
         await self.live.send_realtime_input(text=text)
 
         spoken: list[str] = []
+        model_text: list[str] = []
         authoritative: str | None = None
+        lookup_failure: str | None = None
         readback: tuple[str, int, str] | None = None
         async for message in self.live.receive():
             if message.tool_call:
@@ -115,6 +117,8 @@ class TypedSession:
                             authoritative = (
                                 "This draft needs owner approval. No order has been placed."
                             )
+                    if call.name in ("find_customer", "find_sku") and not result["ok"]:
+                        lookup_failure = str(result["message"])
                     responses.append(
                         types.FunctionResponse(id=call.id, name=call.name, response=result)
                     )
@@ -123,6 +127,12 @@ class TypedSession:
             content = message.server_content
             if content and content.output_transcription and content.output_transcription.text:
                 spoken.append(content.output_transcription.text)
+            if content and content.model_turn:
+                model_text.extend(
+                    part.text
+                    for part in content.model_turn.parts or []
+                    if part.text and not part.thought
+                )
             if content and content.turn_complete:
                 break
 
@@ -131,8 +141,17 @@ class TypedSession:
         if readback and current and readback[:2] == (current.id, current.version):
             await self._agent_text(f"{readback[2]} Confirm karun?")
             self.shown_readback = (current.id, current.version)
-        elif reply := (authoritative or "".join(spoken)).strip():
+        elif reply := (
+            authoritative
+            or "".join(spoken).strip()
+            or "".join(model_text).strip()
+            or lookup_failure
+        ):
             await self._agent_text(reply)
+        else:
+            await _error(
+                self.ws, "INTERNAL_ERROR", "Gemini returned no text for this turn. Try again."
+            )
         await self.ws.send_json({"type": "state", "value": "listening"})
 
     async def run(self) -> None:
@@ -197,7 +216,18 @@ async def rep_socket(ws: WebSocket) -> None:
             firestore=client,
             rep_id=REP,
         )
-        customers = await asyncio.to_thread(erp.list_customers)
+        customers, skus = await asyncio.gather(
+            asyncio.to_thread(erp.list_customers),
+            asyncio.to_thread(erp.list_skus),
+        )
+        if not customers or not skus:
+            await _error(
+                ws,
+                "NOT_FOUND",
+                "The local Firestore catalog is empty. Seed it with scripts/seed.py and reconnect.",
+            )
+            await ws.close(code=1011)
+            return
         route_customers = ", ".join(
             str(row["name"]) for row in customers if row.get("route") == ROUTE
         )
