@@ -1,1 +1,12 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+.venv/
+node_modules/
+dist/
+.firebase/
+*.log
+service-account*.json
+.claude/settings.local.json
 .agents/
