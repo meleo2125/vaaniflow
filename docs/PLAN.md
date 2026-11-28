@@ -12,7 +12,7 @@ Work packages (WP) are tagged with an owner: **A** voice + agent, **B** engine +
 |---|---|---|---|---|
 | SP1 | Voice spike | A | done (caveats) | PR #1, `services/api/spikes/sp1`. Decisions D-18..D-29. Real-mic acceptance passed except interrupt 387 ms vs 300 ms target; Vertex untested; noise and language issues in D-28. |
 | SP2 | WhatsApp spike | B | done (caveats) | Commit `c8f4ee4` and live follow-up. Real owner tap logged approval for AP-0010 (1,403 ms webhook age). Outside-window result remains untested. See D-30–D-35. |
-| SP3 | Cloud + credits spike | C | in progress | Mumbai deployed. Echo RTT, cold start and Firestore measured. Full hold, minimum 1 and Live follow-up pending (D-40–D-49). |
+| SP3 | Cloud + credits spike | C | in progress | Mumbai deployed. Echo RTT, ten-minute hold, cold start and Firestore measured. Minimum 1 and Live follow-up pending (D-40–D-49). |
 
 (Add one row per WP as you finish it, with the PR or commit.)
 
