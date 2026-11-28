@@ -50,6 +50,14 @@ Slots under `reask_below` (0.70) are returned in `low_confidence_slots`. The age
 
 Any draft edit resets 1 and 5 (a new version needs a new read-back and, if T2, a fresh approval).
 
+## Entity disambiguation (initial settings, D-63)
+
+The active pack supplies the weights and margins separately for customers, SKUs, deliveries and pending approvals. Candidates must already be in the applicable catalog, driver or owner scope. A named query requires text evidence. Exact candidate IDs take priority. The resolver sums the weighted text match, current-day route match, relative history frequency, recency and last mention. Frequency is the candidate's count divided by the highest count in the candidate set. Recency is `1 / (1 + age in days)` for a known date up to the supplied day. Missing signals contribute zero.
+
+Proceed only when the top text score meets the configured floor and both the text lead and weighted lead meet the proceed margin. A weighted lead meeting the yes/no margin prompts the rep to confirm the top candidate. Otherwise ask for more detail. A single candidate is compared with a zero-score runner-up. Proceeding names the choice in read-back and does not grant write authority.
+
+A usual SKU quantity may be suggested from trusted history by asking the rep to confirm it. It never becomes a draft quantity automatically. The resolver does not infer prices, amounts or credit figures.
+
 ## Idempotency
 `idempotency_key = sha256(session_id + draft_id + draft_version)`.
 Replayed `confirm_order` returns the original order with code `IDEMPOTENT_REPLAY`, `ok: true`.

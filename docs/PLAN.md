@@ -46,6 +46,7 @@ Work packages (WP) are tagged with an owner: **A** voice + agent, **B** engine +
 ## L2: Text-mode brain (no audio yet). Fastest way to find logic bugs.
 - **WP-2.1 (B)** Engine core: `find_customer` (rapidfuzz + phonetic + route boost), `find_sku`, `drafts.py`, `validate.py`, `policy.py`, `confidence.py` per `POLICY_RULES.md`. Acceptance: all `TEST_PLAN.md` unit cases U-01..U-20 pass.
 - **WP-2.2 (B)** `commit.py`, `undo.py`, idempotency. Acceptance: U-21..U-30 pass, double confirm writes once.
+  - The dispatch writer that sets `orders/{order_id}.dispatched_at` is still to be built with the delivery work (X1).
 - **WP-2.3 (A)** Voice agent's prompt and engine-backed tools driven by **typed text** (`text` event in WS) via the raw `google-genai` Live client (D-55). Acceptance: prompt tests 1-4 and 6-7 from `AGENT_PROMPT.md` pass on the live model with text input.
 - Demoable: a typed conversation places an order; Firestore rows appear.
 

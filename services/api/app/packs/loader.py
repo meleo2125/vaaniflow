@@ -45,6 +45,25 @@ class ConfidencePolicy(PackModel):
     read_back_always: bool
 
 
+class MatchingPolicy(PackModel):
+    fuzzy_score_cutoff: float = Field(ge=0.0, lt=1.0)
+
+
+class ResolutionWeights(PackModel):
+    text: float = Field(gt=0, le=1)
+    route: float = Field(ge=0, le=1)
+    history: float = Field(ge=0, le=1)
+    recency: float = Field(ge=0, le=1)
+    last_mentioned: float = Field(ge=0, le=1)
+
+
+class ResolutionPolicy(PackModel):
+    weights: ResolutionWeights
+    proceed_margin: float = Field(gt=0)
+    yes_no_margin: float = Field(gt=0)
+    min_proceed_text: float = Field(gt=0, le=1)
+
+
 class ApprovalPolicy(PackModel):
     approver: str
     channel: str
@@ -66,6 +85,10 @@ class ActionPack(PackModel):
     system_of_record: str
     tools_ref: str
     tools: dict[str, ToolDeclaration]
+    matching: MatchingPolicy | None = None
+    disambiguation: dict[
+        Literal["customer", "sku", "delivery", "pending_approval"], ResolutionPolicy
+    ] = Field(default_factory=dict)
     lexicon: dict[str, dict[str, list[str] | int]]
     validation_rules: list[PolicyRule]
     confidence: ConfidencePolicy

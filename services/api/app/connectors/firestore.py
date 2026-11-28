@@ -1,8 +1,10 @@
 """Read-side ERP interface and its DistroOS implementation."""
 
+from datetime import datetime
 from typing import Protocol
 
 from firebase_admin.firestore import Client, DocumentSnapshot
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 type Record = dict[str, object]
 
@@ -13,6 +15,7 @@ class ErpConnector(Protocol):
     def get_sku(self, sku_id: str) -> Record | None: ...
     def list_skus(self) -> list[Record]: ...
     def get_order(self, order_id: str) -> Record | None: ...
+    def list_recent_orders(self, customer_id: str, since: datetime) -> list[Record]: ...
     def get_delivery(self, order_id: str) -> Record | None: ...
 
 
@@ -35,10 +38,21 @@ class FirestoreConnector:
     def get_order(self, order_id: str) -> Record | None:
         return self._get("orders", order_id, "order_id")
 
+    def list_recent_orders(self, customer_id: str, since: datetime) -> list[Record]:
+        orders = (
+            self._client.collection("orders")
+            .where(filter=FieldFilter("customer_id", "==", customer_id))
+            .where(filter=FieldFilter("created_at", ">=", since))
+            .order_by("created_at", direction="DESCENDING")
+        )
+        return [self._record(order, "order_id") for order in orders.stream()]
+
     def get_delivery(self, order_id: str) -> Record | None:
         return self._get("deliveries", order_id, "order_id")
 
     def _get(self, collection: str, document_id: str, id_field: str) -> Record | None:
+        if not document_id or "/" in document_id or document_id in (".", ".."):
+            return None
         snapshot = self._client.collection(collection).document(document_id).get()
         return self._record(snapshot, id_field) if snapshot.exists else None
 

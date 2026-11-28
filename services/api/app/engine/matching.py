@@ -1,0 +1,185 @@
+"""Deterministic catalog lookup using spoken aliases and normalized phonetics."""
+
+import re
+import unicodedata
+from dataclasses import dataclass
+
+from rapidfuzz import fuzz
+
+from app.connectors.firestore import Record
+from app.packs import ActionPack
+
+# POLICY_RULES.md uses the same score gap to penalize entity confidence.
+MATCH_GAP = 0.1
+
+_CONSONANTS = dict(
+    zip(
+        "कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसह",
+        "k kh g gh ng ch chh j jh ny t th d dh n t th d dh n p ph b bh m y r l v sh sh s h".split(),
+        strict=True,
+    )
+)
+_VOWELS = dict(zip("अआइईउऊऋएऐओऔ", "a aa i ii u uu ri e ai o au".split(), strict=True))
+_MARKS = dict(zip("ािीुूृेैोौंँः्", "aa i ii u uu ri e ai o au n n h".split() + [""], strict=True))
+
+
+def tokens(text: str) -> tuple[str, ...]:
+    normalized = unicodedata.normalize("NFKC", text).casefold()
+    chars = []
+    for char in normalized:
+        digit = unicodedata.decimal(char, None)
+        if digit is not None:
+            chars.append(str(digit))
+        else:
+            chars.append(char if unicodedata.category(char)[0] in "LMN" else " ")
+    return tuple("".join(chars).split())
+
+
+def _latin(word: str) -> str:
+    parts = []
+    for index, char in enumerate(word):
+        if char in _CONSONANTS:
+            parts.append(_CONSONANTS[char])
+            if index + 1 < len(word) and word[index + 1] not in _MARKS:
+                parts.append("a")
+        else:
+            parts.append(_VOWELS.get(char, _MARKS.get(char, char)))
+    return "".join(parts)
+
+
+def phonetic(word: str, *, transliterate: bool = True, collapse_vowels: bool = True) -> str:
+    if transliterate:
+        word = _latin(word)
+    if not collapse_vowels:
+        return word
+    if word.isascii() and word.isalpha():
+        consonants = re.sub(r"[aeiou]+", "", word)
+        return re.sub(r"(.)\1+", r"\1", consonants) or word
+    return word
+
+
+def contains(words: tuple[str, ...], phrase: tuple[str, ...]) -> bool:
+    return bool(phrase) and any(
+        words[index : index + len(phrase)] == phrase
+        for index in range(len(words) - len(phrase) + 1)
+    )
+
+
+@dataclass(frozen=True)
+class Match:
+    record: Record
+    score: float
+    exact: bool
+    on_route: bool
+
+
+def _forms(pack: ActionPack, words: tuple[str, ...], *, customer: bool) -> tuple[str, ...]:
+    rules = pack.lexicon.get("customers", {}).get("normalise", [])
+    if customer:
+        return tuple(
+            phonetic(
+                word,
+                transliterate="devanagari_to_latin" in rules,
+                collapse_vowels="collapse_vowels" in rules,
+            )
+            for word in words
+        )
+
+    units = pack.lexicon.get("units", {})
+    canonical = {word: word for word in units}
+    for unit, aliases in units.items():
+        if isinstance(aliases, list):
+            for alias in aliases:
+                canonical.setdefault(alias, unit)
+    return tuple(phonetic("kg" if word == "kilo" else canonical.get(word, word)) for word in words)
+
+
+def _rank(
+    pack: ActionPack,
+    records: list[Record],
+    query: tuple[str, ...],
+    *,
+    customer: bool,
+    route: int | None,
+    id_field: str,
+) -> list[Match]:
+    if not query:
+        return []
+    query_form = _forms(pack, query, customer=customer)
+    honorifics = pack.lexicon.get("customers", {}).get("honorifics", []) if customer else []
+    anchors = set(query_form) - {phonetic(word) for word in honorifics}
+    cutoff = pack.matching.fuzzy_score_cutoff if pack.matching else 0.0
+    matches = []
+    for record in records:
+        aliases = record["aliases"]
+        assert isinstance(aliases, list)
+        score = 0.0
+        exact = False
+        for alias in [record["name"], *aliases]:
+            words = tokens(alias)
+            form = _forms(pack, words, customer=customer)
+            full = query_form == form
+            partial = len(query) == 1 and query_form[0] in form
+            if full or partial:
+                # Score the matched span so a shared surname or size-less product stays ambiguous.
+                matched = form if full else (query_form[0],)
+                score = max(score, fuzz.ratio(" ".join(query_form), " ".join(matched)) / 100)
+                exact = exact or query == words
+            elif contains(form, query_form) or (
+                len(query_form) == len(form) and not anchors.isdisjoint(form)
+            ):
+                score = max(score, fuzz.ratio(" ".join(query_form), " ".join(form)) / 100)
+        if score > cutoff:
+            matches.append(
+                Match(record, score, exact, route is not None and record.get("route") == route)
+            )
+    return sorted(
+        matches,
+        key=lambda match: (
+            -match.score,
+            not match.on_route,
+            not match.exact,
+            match.record[id_field],
+        ),
+    )
+
+
+def rank_customers(
+    pack: ActionPack,
+    records: list[Record],
+    query: str,
+    route: int | None,
+    *,
+    id_field: str = "customer_id",
+) -> list[Match]:
+    words = tokens(query)
+    matches = _rank(pack, records, words, customer=True, route=route, id_field=id_field)
+    rules = pack.lexicon.get("customers", {})
+    if matches or "strip_honorifics" not in rules.get("normalise", []):
+        return matches
+    honorifics = {phonetic(word) for word in rules.get("honorifics", [])}
+    stripped = tuple(word for word in words if phonetic(word) not in honorifics)
+    return _rank(pack, records, stripped, customer=True, route=route, id_field=id_field)
+
+
+def rank_skus(
+    pack: ActionPack,
+    records: list[Record],
+    query: str,
+    *,
+    id_field: str = "sku_id",
+) -> list[Match]:
+    return _rank(pack, records, tokens(query), customer=False, route=None, id_field=id_field)
+
+
+def spoken_alias(transcript: str, name: str, aliases: list[str]) -> str | None:
+    words = tuple(phonetic(word) for word in tokens(transcript))
+    ordered = sorted([name, *aliases], key=lambda alias: -len(tokens(alias)))
+    return next(
+        (
+            alias
+            for alias in ordered
+            if contains(words, tuple(phonetic(word) for word in tokens(alias)))
+        ),
+        None,
+    )
