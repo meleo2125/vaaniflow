@@ -16,6 +16,9 @@ Work packages (WP) are tagged with an owner: **A** voice + agent, **B** engine +
 | SP2 | WhatsApp spike | B | done (caveats) | Commit `c8f4ee4` and live follow-up. Real owner tap logged approval for AP-0010 (1,403 ms webhook age). Outside-window result remains untested. See D-30–D-35. |
 | SP3 | Cloud + credits spike | C | partial | Mumbai echo, ten-minute hold, cold and warm starts, and Firestore measured. Gemini Live first audio measured locally and from Mumbai with a free-tier key. Phone-browser check unverified. Retest teardown verified (D-40–D-49). |
 | WP-1.1 | Tool models, ERP connector and seed | B | done | Commit `011d1ca`. Pytest reset the Firestore emulator and read C-001 through the ERP connector with outstanding 33600. |
+| WP-1.2 | Trace emitter and Firestore indexes | B | done | Commit `5aaf370`. An event written by `emit()` was visible in the Firestore Emulator UI. |
+| WP-1.3 | Action pack loader | A | done | Commit `565ef67`. Unit tests loaded both packs and verified all 15 declared tools, plus policy and lexicon. |
+| WP-1.4 | Web scaffold and live orders | C | done | Commit `3f4644d`. All three routes rendered in Firefox, and `/erp` showed 13 seeded orders without a reload. |
 
 (Add one row per WP as you finish it, with the PR or commit.)
 
@@ -39,7 +42,6 @@ Work packages (WP) are tagged with an owner: **A** voice + agent, **B** engine +
 - **WP-1.2 (B)** Trace emitter (`trace.py`) + Firestore indexes. Acceptance: `emit()` writes an event visible in the emulator UI.
 - **WP-1.3 (A)** Pack loader: YAML to tool registry + policy + lexicon. Acceptance: unit test loads both packs and lists their tools.
 - **WP-1.4 (C)** Web scaffold: Vite + React + TS, routes `/rep`, `/trace`, `/erp`, Firestore SDK configured, shared theme. Acceptance: three routes render, `/erp` Orders list shows seeded orders live.
-- **Contract PR (before WP-2.3):** add an optional `data.next` (string) to the tool results documented in `contracts/tools.json` (notes only, nothing else changes), in its own small PR, then notify A, B and C (D-53). `contracts/` stays frozen otherwise.
 
 ## L2: Text-mode brain (no audio yet). Fastest way to find logic bugs.
 - **WP-2.1 (B)** Engine core: `find_customer` (rapidfuzz + phonetic + route boost), `find_sku`, `drafts.py`, `validate.py`, `policy.py`, `confidence.py` per `POLICY_RULES.md`. Acceptance: all `TEST_PLAN.md` unit cases U-01..U-20 pass.
