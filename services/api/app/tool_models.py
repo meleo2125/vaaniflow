@@ -218,7 +218,7 @@ class ReadbackData(ToolData):
 
 class ConfirmOrderData(ToolData):
     order_id: str
-    status: Literal["confirmed"]
+    status: OrderStatus
     total: int
 
 

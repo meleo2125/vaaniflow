@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 
 from app.connectors.firestore import FirestoreConnector, Record
+from app.engine.approvals import owner_approval_reason
 from app.engine.confidence import SpeechEvidence
 from app.engine.drafts import OrderEngine
 from app.engine.seed import commit_seed, load_seed_documents
@@ -244,6 +245,7 @@ def u16(engine: OrderEngine, erp: FixtureErp) -> None:
     assert result.ok and result.data.requires_approval
     assert ("DUPLICATE_SUSPECTED", "T2") in [(i.code, i.tier) for i in result.data.issues]
     assert result.data.next is not None and "QTY_ANOMALY" in result.data.next
+    assert owner_approval_reason("QTY_ANOMALY", result.data.issues) == "possible duplicate"
     erp.documents["orders"]["A-1000"]["created_at"] = NOW - timedelta(minutes=31)
     expired = engine.validate_draft()
     assert expired.ok and all(issue.code != "DUPLICATE_SUSPECTED" for issue in expired.data.issues)

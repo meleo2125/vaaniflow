@@ -432,10 +432,13 @@ class OrderEngine:
             return _failure(code, *_CONFIRM_ERRORS[code])
         if code == "OK":
             self._order_changed("confirm_order", data.order_id, data.status, start)
+        message = "The order is confirmed."
+        if code == "IDEMPOTENT_REPLAY":
+            message = f"The existing order's current status is {data.status.replace('_', ' ')}."
         return ToolSuccess[ConfirmOrderData](
             ok=True,
             code=code,
-            message="The order is confirmed.",
+            message=message,
             data=data,
         )
 

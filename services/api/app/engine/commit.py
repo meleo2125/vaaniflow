@@ -52,9 +52,17 @@ def commit_order(
     stored = client.collection("orders").document(order_id).get().to_dict()
     if stored is None or stored.get("idempotency_key") != key:
         return "INTERNAL_ERROR", None
-    if stored.get("status") != "confirmed":
+    current = stored["status"]
+    if code == "OK" and current != "confirmed":
         return "INVALID_STATE", None
-    return code, ConfirmOrderData(order_id=order_id, status="confirmed", total=stored["total"])
+    if current != "confirmed":
+        return code, ConfirmOrderData(
+            order_id=order_id,
+            status=current,
+            total=stored["total"],
+            next="Report the current order status and do not claim a new order.",
+        )
+    return code, ConfirmOrderData(order_id=order_id, status=current, total=stored["total"])
 
 
 def _confirmation_gate(

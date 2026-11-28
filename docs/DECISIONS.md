@@ -56,8 +56,10 @@
 
 | D-57 | **Evidence-based matching (OQ-5).** Keep the alias, phonetic or shared-token requirement and use route membership to break score ties. Store the current strict fuzzy cutoff of 0.0 in the distributor pack. Keep the documented 0.1 ambiguity gap. | Revisit the cutoff and route ranking with real voice-test transcripts. |
 | D-58 | **Missing evidence and quantity binding (OQ-6).** Missing evidence gives the affected slot the lowest confidence and triggers a re-ask. The model proposes one integer quantity for each SKU. The engine checks that proposal against trusted slot evidence when available. A missing quantity triggers a targeted question. The engine does not parse numbers out of speech or bind them to products. | The tool arguments name the item and quantity. The engine owns the confidence decision. |
-| D-59 | **Duplicate-only approval (OQ-7).** Keep `DUPLICATE_SUSPECTED` as the validation issue and T2 as the tier. Use `QTY_ANOMALY` as the frozen `request_approval.reason_code` for duplicate-only orders. The agent names the reason code it used and explains the duplicate to the rep. | A repeat order makes the aggregate quantity unusual. If the demo needs a dedicated reason code, add it in a separate additive contract PR. |
+| D-59 | **Duplicate-only approval (OQ-7).** Keep `DUPLICATE_SUSPECTED` as the validation issue and T2 as the tier. Use `QTY_ANOMALY` as the frozen `request_approval.reason_code` for duplicate-only orders. The agent names the reason code it used and explains the duplicate to the rep. The owner-facing approval text says “possible duplicate.” | A repeat order makes the aggregate quantity unusual. If the demo needs a dedicated reason code, add it in a separate additive contract PR. |
 | D-60 | **One quantity per SKU (OQ-8).** Ask for one quantity per SKU when an upsert repeats an item. | Revisit if the repeated-item case occurs during the demo. |
+| D-61 | **Undo after dispatch (OQ-9).** Refuse undo after dispatch and return “This order has already been dispatched” for the agent to read out. There is no `dispatched` state in the current order contract. Proposed additive field: optional `orders/{order_id}.dispatched_at`, a UTC Firestore Timestamp set by the dispatch operation. | The field and its guard are pending approval. The existing order states remain valid. |
+| D-62 | **Confirmation replay (OQ-10).** Return `ok: true`, `IDEMPOTENT_REPLAY`, the original order ID and total, and the order's current stored status in the existing `data.status` field. A replay never executes a second write or sends another notification. Report any later status accurately. | A replay must remain safe after an undo or another state change. |
 
 ## Open questions (do not block)
 - OQ-1 Organiser confirmation of the exact prototype submission checklist after shortlisting and Demo Day dates (18–19 vs 22–23 Dec). See D-56 for confirmed dates and development rules.
@@ -67,7 +69,3 @@
 - OQ-3 What Gemini Enterprise access is provisioned after shortlisting, and can the team deploy and register the Ops agent there? **Owner C (cloud deployment). Check on 4 Dec 2026 and follow up when shortlist access instructions arrive.**
 
 - OQ-4 Do all three members meet the official company-domain email requirement, and what evidence will the organisers accept? **Owner A (team follow-up). Target 2 Dec 2026, before the idea deck deadline.**
-
-- OQ-9 Which stored state distinguishes dispatch from delivery assignment for the D-13 undo restriction? WP-2.2 requires a confirmed order with a posted debit and blocks a recorded delivery. The frozen schema has no separate dispatch marker.
-
-- OQ-10 What should `confirm_order` return when its original idempotency key points to an order that has since changed status? The frozen success payload supports only `confirmed`. WP-2.2 reports `INVALID_STATE` for a replay whose current order is no longer confirmed and preserves the original idempotency record.

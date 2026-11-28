@@ -227,6 +227,11 @@ def test_u29_rejects_second_undo(scenario: Scenario) -> None:
     assert scenario.engine.undo_order({}).ok
     result = scenario.engine.undo_order({"order_id": "A-1042"})
     assert not result.ok and result.code == "UNDO_NOT_ALLOWED"
+    replay = scenario.engine.confirm_order({"rep_confirmed": True})
+    assert replay.ok and replay.code == "IDEMPOTENT_REPLAY"
+    assert replay.data.order_id == "A-1042" and replay.data.status == "undone"
+    assert replay.data.total == 2100
+    assert replay.data.next == "Report the current order status and do not claim a new order."
     assert len(scenario.records("ledger")) == len(scenario.records("stock_movements")) == 2
     assert len(scenario.events) == 2
 
