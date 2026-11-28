@@ -57,6 +57,7 @@ def _score(
         float(heard) if heard is not None else None,
         history,
         evidence.snr_db,
+        typed=evidence.typed,
     )
 
 

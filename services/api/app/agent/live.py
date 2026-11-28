@@ -1,0 +1,99 @@
+"""Raw Gemini Live adapter for typed turns."""
+
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Protocol
+
+from google import genai
+from google.genai import types
+
+from app.packs import ActionPack
+
+IMPLEMENTED_TOOLS = frozenset(
+    {
+        "find_customer",
+        "find_sku",
+        "upsert_draft",
+        "edit_draft_line",
+        "validate_draft",
+        "readback",
+        "confirm_order",
+        "undo_order",
+    }
+)
+
+
+class LiveSession(Protocol):
+    async def send_client_content(self, *, turns: types.Content, turn_complete: bool) -> None: ...
+    async def send_tool_response(
+        self, *, function_responses: list[types.FunctionResponse]
+    ) -> None: ...
+    def receive(self) -> AsyncIterator[types.LiveServerMessage]: ...
+
+
+async def _tool_follow_up(live: LiveSession) -> AsyncIterator[types.LiveServerMessage]:
+    stream = live.receive()
+    try:
+        first = await asyncio.wait_for(anext(stream, None), timeout=5)
+    except TimeoutError:
+        return
+    if first is not None:
+        yield first
+        async for message in stream:
+            yield message
+
+
+async def receive_typed_turn(live: LiveSession) -> AsyncIterator[types.LiveServerMessage]:
+    """Drain the follow-up when a completion frame divides a tool turn."""
+    stream = live.receive()
+    while True:
+        awaiting_reply = False
+        async for message in stream:
+            content = message.server_content
+            if message.tool_call and message.tool_call.function_calls:
+                awaiting_reply = True
+            if content and (
+                (content.output_transcription and content.output_transcription.text)
+                or (
+                    content.model_turn
+                    and any(
+                        part.text and not part.thought for part in content.model_turn.parts or []
+                    )
+                )
+                or content.turn_complete_reason
+                not in (
+                    None,
+                    types.TurnCompleteReason.TURN_COMPLETE_REASON_UNSPECIFIED,
+                )
+            ):
+                awaiting_reply = False
+            yield message
+        if not awaiting_reply:
+            return
+        stream = _tool_follow_up(live)
+
+
+def live_config(pack: ActionPack, prompt: str) -> types.LiveConnectConfig:
+    declarations = [
+        types.FunctionDeclaration(
+            name=declaration.name,
+            description=declaration.description,
+            parameters_json_schema=declaration.parameters,
+        )
+        for name, declaration in pack.tools.items()
+        if name in IMPLEMENTED_TOOLS
+    ]
+    return types.LiveConnectConfig(
+        response_modalities=[types.Modality.AUDIO],
+        output_audio_transcription=types.AudioTranscriptionConfig(),
+        system_instruction=prompt,
+        tools=[types.Tool(function_declarations=declarations)],
+    )
+
+
+@asynccontextmanager
+async def open_live(model: str, pack: ActionPack, prompt: str) -> AsyncIterator[LiveSession]:
+    async with genai.Client(http_options=types.HttpOptions(api_version="v1beta")).aio as client:
+        async with client.live.connect(model=model, config=live_config(pack, prompt)) as session:
+            yield session

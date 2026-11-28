@@ -1,0 +1,62 @@
+"""Dispatch the enabled Live tools through the order engine."""
+
+from google.genai import types
+
+from app.agent.evidence import is_undo_request, typed_quantities
+from app.engine.confidence import SpeechEvidence
+from app.engine.drafts import OrderEngine
+from app.tool_models import OpenToolData, ToolFailure
+
+
+def turn_evidence(engine: OrderEngine, text: str, turn_id: str) -> SpeechEvidence:
+    draft = engine.draft
+    single_line = None
+    if draft and len(draft.lines) == 1:
+        line = draft.lines[0]
+        single_line = (line.sku_id, line.unit)
+    return SpeechEvidence(
+        transcript=text,
+        turn_id=turn_id,
+        quantities=typed_quantities(text, engine.pack, engine.erp.list_skus(), single_line),
+        typed=True,
+    )
+
+
+def dispatch(
+    engine: OrderEngine,
+    call: types.FunctionCall,
+    evidence: SpeechEvidence,
+) -> dict[str, object]:
+    args = call.args or {}
+    name = call.name
+    if name in ("find_customer", "find_sku") and args.keys() == {"query"}:
+        query = args["query"]
+        if isinstance(query, str):
+            lookup = engine.find_customer if name == "find_customer" else engine.find_sku
+            return lookup(query).model_dump(mode="json")
+    elif name == "upsert_draft":
+        return engine.upsert_draft(args, evidence=evidence).model_dump(mode="json")
+    elif name == "edit_draft_line":
+        return engine.edit_draft_line(args, evidence=evidence).model_dump(mode="json")
+    elif name == "validate_draft" and not args:
+        return engine.validate_draft(evidence=evidence).model_dump(mode="json")
+    elif name == "readback" and not args:
+        return engine.readback().model_dump(mode="json")
+    elif name == "confirm_order":
+        return engine.confirm_order(args).model_dump(mode="json")
+    elif name == "undo_order":
+        if is_undo_request(evidence.transcript or ""):
+            # A standalone typed undo applies to the current session's order.
+            return engine.undo_order({}).model_dump(mode="json")
+        return ToolFailure(
+            ok=False,
+            code="NO_USER_CONFIRMATION",
+            message="Type undo to reverse the last order in this session.",
+            data=OpenToolData(),
+        ).model_dump(mode="json")
+    return ToolFailure(
+        ok=False,
+        code="INVALID_STATE",
+        message="This tool or its arguments are unavailable in typed mode.",
+        data=OpenToolData(),
+    ).model_dump(mode="json")

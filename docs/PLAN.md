@@ -19,6 +19,9 @@ Work packages (WP) are tagged with an owner: **A** voice + agent, **B** engine +
 | WP-1.2 | Trace emitter and Firestore indexes | B | done | Commit `5aaf370`. An event written by `emit()` was visible in the Firestore Emulator UI. |
 | WP-1.3 | Action pack loader | A | done | Commit `565ef67`. Unit tests loaded both packs and verified all 15 declared tools, plus policy and lexicon. |
 | WP-1.4 | Web scaffold and live orders | C | done | Commit `3f4644d`. All three routes rendered in Firefox, and `/erp` showed 13 seeded orders without a reload. |
+| WP-2.1 | Order engine and disambiguation | B | done | PR #12. U-01–U-20 passed. The emulator classified the ₹12,900 Sharma order as T2 at ₹46,500 projected exposure. |
+| WP-2.2 | Transactional commit, idempotency and undo | B | done | PR #12. U-21–U-30 passed. Simultaneous confirmations created one order and one debit. Undo posted linked reversals, and the dispatch timestamp blocked undo. |
+| WP-2.3 | Typed Gemini session and engine tools | A | done | Commit `fa78d8f`. Live prompt cases 1–4 and 6–7 passed. The browser corrected the T1 draft to six bags, confirmed A-1042 for ₹2,520, and Firestore showed one debit. |
 
 (Add one row per WP as you finish it, with the PR or commit.)
 
@@ -49,6 +52,11 @@ Work packages (WP) are tagged with an owner: **A** voice + agent, **B** engine +
   - The dispatch writer that sets `orders/{order_id}.dispatched_at` is still to be built with the delivery work (X1).
 - **WP-2.3 (A)** Voice agent's prompt and engine-backed tools driven by **typed text** (`text` event in WS) via the raw `google-genai` Live client (D-55). Acceptance: prompt tests 1-4 and 6-7 from `AGENT_PROMPT.md` pass on the live model with text input.
 - Demoable: a typed conversation places an order; Firestore rows appear.
+
+Follow-ups from the typed walkthrough:
+
+- **Latency (WP-3.1 and WP-5.1).** In the live typed run, the span from the first tool call to the read-back result was 2,055 ms. The five engine calls totalled 475 ms, and direct confirmation took 252 ms in the engine. Measure from input to displayed or spoken reply, including model round trips and tool execution. Reduce avoidable tool rounds while preserving fresh stock and credit checks.
+- **Natural phrasing (WP-3.1 and WP-5.3).** Gemini routed `nhi 6 bag` to the edit tool. Typed evidence now accepts that correction, and a direct `haa` or `haa kardo` can confirm the displayed version. Extend the test corpus with alternate word order, plurals, fillers such as “of,” and number words. The typed checker still needs clearer evidence for “5 bags of 10 kilo atta” and “five bags of 10 kilo atta.” Re-ask when item-to-quantity binding is unclear.
 
 ## L3: Voice on the golden path (the core demo)
 - **WP-3.1 (A)** Gateway audio pump + barge-in + transcription events + `audio.flush`. Acceptance: speak the golden-path first sentence, hear a read-back, interrupt it with a correction, draft updates. Also: language lock in the prompt (Hindi, English, Tamil only), the junk-transcript rule and noise gate at the gateway (D-52: a junk turn makes tool wrappers return `INVALID_STATE` with `data.next`, plus a `junk_transcript` trace event). Acceptance adds: TEST_PLAN P-8 passes (Spanish or unrelated chatter gets "Awaaz clear nahi aayi, dobara bolna?" and no tool call).

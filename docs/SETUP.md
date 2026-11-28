@@ -46,6 +46,14 @@ cd services/api && uv run uvicorn app.main:app --reload --port 8080
 cd apps/web && npm install && npm run dev            # http://localhost:5173
 cloudflared tunnel --url http://localhost:8080       # prints https://xxxx.trycloudflare.com for the webhook
 ```
+
+### Typed order check
+
+Start the API with `LIVE_MODEL`, `DEMO_TOKEN`, and the Gemini credential in its private environment. Point `FIRESTORE_EMULATOR_HOST` at the local emulator, and use the same project ID for seeding, the API, and `/erp`.
+
+If the emulator was restarted without saved data, seed the empty project before connecting. From `services/api`, run `FIRESTORE_EMULATOR_HOST=127.0.0.1:8081 uv run python ../../scripts/seed.py --project demo-no-project` for the default local demo project.
+
+Open `http://localhost:5173/rep`, enter the demo token, and start a typed session. On the baseline seed, type “Sharma ji 5 bag 10 kilo atta”. After the read-back, type “nahi, 6 bag”. After the updated read-back, type “haan”. A successful run displays the verified order ID and shows the order in `/erp`.
 Mic access in the browser requires HTTPS or `localhost`. For a phone test use the tunnel or the Cloud Run URL.
 
 ## 4. Gemini access

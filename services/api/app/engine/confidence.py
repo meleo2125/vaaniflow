@@ -19,6 +19,7 @@ class SpeechEvidence:
     snr_db: float | None = None
     turn_id: str | None = None
     quantities: Mapping[str, int] = field(default_factory=dict)
+    typed: bool = False
 
     def quantity_for(self, sku_id: str) -> int | None:
         value = self.quantities.get(sku_id)
@@ -61,8 +62,12 @@ def confidence_score(
     agreement: float | None,
     history: float,
     snr_db: float | None,
+    *,
+    typed: bool = False,
 ) -> float:
-    if agreement is None or snr_db is None or not isfinite(snr_db) or not entity:
+    if agreement is None or not entity:
+        return 0.0
+    if not typed and (snr_db is None or not isfinite(snr_db)):
         return 0.0
     signals = {
         "entity_match": entity,
@@ -70,4 +75,9 @@ def confidence_score(
         "history_plausibility": history,
         "snr": snr_signal(snr_db),
     }
+    if typed:
+        # Typed input has no microphone signal. Keep the relative evidence weights.
+        del signals["snr"]
+        weight = sum(policy.weights[name] for name in signals)
+        return sum(policy.weights[name] * signal for name, signal in signals.items()) / weight
     return sum(policy.weights[name] * signal for name, signal in signals.items())
