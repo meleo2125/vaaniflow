@@ -13,6 +13,11 @@ _YES = {
     ("haan",),
     ("han",),
     ("ha",),
+    ("haa",),
+    ("haa", "kardo"),
+    ("haa", "kar", "do"),
+    ("haan", "kardo"),
+    ("haan", "kar", "do"),
     ("हाँ",),
     ("हां",),
     ("yes",),
@@ -24,7 +29,7 @@ _UNDO = {("undo",), ("wapas", "karo"), ("cancel", "karo"), ("वापस", "क
 
 
 def is_affirmative(text: str) -> bool:
-    return not text.rstrip().endswith("?") and tokens(text) in _YES
+    return "?" not in text and "？" not in text and tokens(text) in _YES
 
 
 def is_undo_request(text: str) -> bool:

@@ -9,7 +9,7 @@ from google.genai import types
 from starlette.websockets import WebSocketDisconnect
 
 from app import gateway
-from app.agent.evidence import typed_quantities
+from app.agent.evidence import is_affirmative, typed_quantities
 from app.connectors.firestore import FirestoreConnector
 from app.engine.seed import commit_seed
 from app.main import app
@@ -17,6 +17,20 @@ from app.packs import load_pack
 
 ATTA = "SKU-ATTA-10"
 REPLAY_PACK = load_pack("distributor_orders")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("haa kardo", True),
+        ("Haan, kar do!", True),
+        ("haa kardo?", False),
+        ("haa kardo?!", False),
+        ("haa kardo, nahi 6 bag", False),
+    ],
+)
+def test_typed_hinglish_confirmation_is_unambiguous(text: str, expected: bool) -> None:
+    assert is_affirmative(text) is expected
 
 
 @pytest.mark.parametrize(
@@ -247,7 +261,9 @@ def test_typed_turns_require_readback_and_real_yes(monkeypatch: pytest.MonkeyPat
             for event in corrected
         )
         assert FirestoreConnector(project).get_order("A-1042") is None
-        committed = turn("haan")
+        turn("haa kardo?")
+        assert FirestoreConnector(project).get_order("A-1042") is None
+        committed = turn("haa kardo")
         assert {"type": "order.update", "order_id": "A-1042", "status": "confirmed"} in committed
         replayed = turn("haan")
         assert any("existing order" in event.get("text", "") for event in replayed)
