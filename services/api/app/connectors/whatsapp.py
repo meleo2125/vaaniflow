@@ -183,9 +183,14 @@ async def receive_webhook(request: Request) -> dict[str, bool]:
     secret = os.getenv("WA_APP_SECRET")
     signature = request.headers.get("X-Hub-Signature-256", "")
     if not secret:
+        logger.warning("WhatsApp webhook rejected because WA_APP_SECRET is unset")
         raise HTTPException(status_code=403)
     expected = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expected.encode(), signature.encode()):
+        logger.warning(
+            "WhatsApp webhook rejected because the signature is %s",
+            "invalid" if signature else "missing",
+        )
         raise HTTPException(status_code=403)
     try:
         payload = json.loads(body)
@@ -211,7 +216,16 @@ def _resolve_button(message: dict[str, Any], received_at: float) -> None:
     if result is None or not isinstance(message_id, str) or not message_id:
         return
     owner = os.getenv("OWNER_WHATSAPP")
-    if not owner or message.get("from") != normalize_phone(owner):
+    if not owner:
+        logger.warning("WhatsApp button reply ignored because OWNER_WHATSAPP is unset")
+        return
+    try:
+        owner_digits = normalize_phone(owner)
+    except WhatsAppError:
+        logger.warning("WhatsApp button reply ignored because OWNER_WHATSAPP is invalid")
+        return
+    if message.get("from") != owner_digits:
+        logger.warning("WhatsApp button reply ignored because the sender does not match the owner")
         return
     if message_id in seen_messages:
         return
