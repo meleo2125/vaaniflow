@@ -19,6 +19,8 @@ _YES = {
     ("haan", "kardo"),
     ("haan", "kar", "do"),
     ("हाँ",),
+    ("हाँ", "कर", "दो"),
+    ("हां", "कर", "दो"),
     ("हां",),
     ("yes",),
     ("ஆம்",),
@@ -70,7 +72,12 @@ def typed_quantities(
         qty, unit = int(word), words[index + 1]
         if not 0 <= qty <= max_qty:
             continue
-        matches = [label for label in labels if words[index + 2 : index + 2 + len(label)] == label]
+        label_start = index + 2
+        if words[label_start : label_start + 1] == ("of",):
+            label_start += 1
+        matches = [
+            label for label in labels if words[label_start : label_start + len(label)] == label
+        ]
         if not matches:
             matches = [
                 label

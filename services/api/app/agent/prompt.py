@@ -8,7 +8,9 @@ from app.packs import ActionPack
 PROMPT_PATH = Path(__file__).resolve().parents[4] / "docs" / "AGENT_PROMPT.md"
 
 
-def build_prompt(pack: ActionPack, local_time: datetime, route_customers: str) -> str:
+def build_prompt(
+    pack: ActionPack, local_time: datetime, route_customers: str, *, voice: bool = False
+) -> str:
     template = PROMPT_PATH.read_text(encoding="utf-8").split("```", 2)[1].strip()
     prompt = template.format(
         **pack.prompt_fragments,
@@ -17,6 +19,21 @@ def build_prompt(pack: ActionPack, local_time: datetime, route_customers: str) -
         route_customers=route_customers,
         local_time=local_time.strftime("%H:%M"),
     )
+    if voice:
+        return (
+            prompt
+            + """
+
+VOICE DEMO
+- Send the product size in the SKU query when spoken. Use the exact integer selling quantity
+  spoken for each item. Never guess a quantity or money value.
+- For an interrupted single-item read-back and a quantity correction, edit the current draft,
+  validate it and read it back again before asking for confirmation.
+- Speak the readback tool's speak field verbatim, with all quantities and the total, then ask
+  for confirmation. Never call confirm_order before a separate turn with a direct yes.
+- Owner approval delivery is unavailable in this demo. Explain the gate and stop.
+"""
+        )
     return (
         prompt
         + """

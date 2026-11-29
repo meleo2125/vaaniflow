@@ -1,4 +1,4 @@
-"""WebSocket gateway for the local typed-order demo."""
+"""WebSocket gateway for the local order demo."""
 
 import asyncio
 import json
@@ -17,6 +17,7 @@ from app.agent.evidence import is_affirmative
 from app.agent.live import LiveSession, open_live, receive_typed_turn
 from app.agent.prompt import build_prompt
 from app.agent.tools import dispatch, turn_evidence
+from app.agent.voice import VoiceSession, voice_lexicon
 from app.connectors.firestore import FirestoreConnector
 from app.engine.drafts import OrderEngine
 from app.packs import load_pack
@@ -303,19 +304,29 @@ async def rep_socket(ws: WebSocket) -> None:
         route_customers = ", ".join(
             str(row["name"]) for row in customers if row.get("route") == ROUTE
         )
-        prompt = build_prompt(pack, datetime.now(ZoneInfo("Asia/Kolkata")), route_customers)
-        async with open_live(model, pack, prompt) as live:
+        voice = start.get("device") == "voice-preview"
+        prompt = build_prompt(
+            pack, datetime.now(ZoneInfo("Asia/Kolkata")), route_customers, voice=voice
+        )
+        connection = (
+            open_live(model, pack, prompt, voice=True) if voice else open_live(model, pack, prompt)
+        )
+        async with connection as live:
             await ws.send_json(
                 {"type": "session.ready", "session_id": session_id, "model": model, "pack": PACK}
             )
-            await TypedSession(ws, engine, live).run()
+            if voice:
+                lexicon = voice_lexicon(engine, customers, skus)
+                await VoiceSession(ws, engine, live, lexicon, skus=skus).run()
+            else:
+                await TypedSession(ws, engine, live).run()
         await ws.close()
     except WebSocketDisconnect:
         pass
     except Exception as error:
-        logger.warning("Typed session ended (%s)", type(error).__name__)
+        logger.warning("Rep session ended (%s)", type(error).__name__)
         try:
-            await _error(ws, "INTERNAL_ERROR", "The typed session disconnected.")
+            await _error(ws, "INTERNAL_ERROR", "The rep session disconnected.")
             await ws.close(code=1011)
         except (WebSocketDisconnect, RuntimeError):
             pass

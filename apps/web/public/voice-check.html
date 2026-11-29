@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VaaniFlow voice check</title>
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
+    button, input { font: inherit; padding: .35rem .6rem; }
+    #events { padding: 0; list-style: none; }
+    #events li { border-top: 1px solid #ddd; padding: .5rem 0; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <h1>Voice check</h1>
+  <form id="connect">
+    <label>Demo token <input id="token" type="password" required autocomplete="off"></label>
+    <button id="start">Start microphone</button>
+    <button id="stop" type="button" disabled>Stop</button>
+  </form>
+  <p id="status" role="status">Disconnected</p>
+  <ul id="events" aria-live="polite"></ul>
+  <script type="module" src="/voice-check.js"></script>
+</body>
+</html>

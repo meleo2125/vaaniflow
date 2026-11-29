@@ -3,22 +3,33 @@
 from google.genai import types
 
 from app.agent.evidence import is_undo_request, typed_quantities
+from app.connectors.firestore import Record
 from app.engine.confidence import SpeechEvidence
 from app.engine.drafts import OrderEngine
 from app.tool_models import OpenToolData, ToolFailure
 
 
-def turn_evidence(engine: OrderEngine, text: str, turn_id: str) -> SpeechEvidence:
+def turn_evidence(
+    engine: OrderEngine,
+    text: str,
+    turn_id: str,
+    *,
+    typed: bool = True,
+    snr_db: float | None = None,
+    skus: list[Record] | None = None,
+) -> SpeechEvidence:
     draft = engine.draft
     single_line = None
     if draft and len(draft.lines) == 1:
         line = draft.lines[0]
         single_line = (line.sku_id, line.unit)
+    catalog = engine.erp.list_skus() if skus is None else skus
     return SpeechEvidence(
         transcript=text,
         turn_id=turn_id,
-        quantities=typed_quantities(text, engine.pack, engine.erp.list_skus(), single_line),
-        typed=True,
+        quantities=typed_quantities(text, engine.pack, catalog, single_line),
+        typed=typed,
+        snr_db=snr_db,
     )
 
 
@@ -46,17 +57,17 @@ def dispatch(
         return engine.confirm_order(args).model_dump(mode="json")
     elif name == "undo_order":
         if is_undo_request(evidence.transcript or ""):
-            # A standalone typed undo applies to the current session's order.
+            # A standalone undo applies to the current session's order.
             return engine.undo_order({}).model_dump(mode="json")
         return ToolFailure(
             ok=False,
             code="NO_USER_CONFIRMATION",
-            message="Type undo to reverse the last order in this session.",
+            message="Use a direct undo command for the last order in this session.",
             data=OpenToolData(),
         ).model_dump(mode="json")
     return ToolFailure(
         ok=False,
         code="INVALID_STATE",
-        message="This tool or its arguments are unavailable in typed mode.",
+        message="This tool or its arguments are unavailable in this session.",
         data=OpenToolData(),
     ).model_dump(mode="json")
