@@ -12,6 +12,7 @@ apps/web/dist
 apps/web/tests
 services/api/tests
 services/api/spikes
-docs
+docs/*
+!docs/AGENT_PROMPT.md
 *.log
 service-account*.json

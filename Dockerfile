@@ -18,6 +18,8 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY services/api/app ./app
 COPY packs /srv/packs
 COPY seed /srv/seed
+COPY contracts /srv/contracts
+COPY docs/AGENT_PROMPT.md /srv/docs/AGENT_PROMPT.md
 COPY --from=web /web/dist /srv/apps/web/dist
 ENV PATH="/srv/services/api/.venv/bin:$PATH"
 # Cloud Run sets PORT; default 8080 for local docker runs.
