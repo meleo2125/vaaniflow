@@ -1,7 +1,7 @@
 """Dispatch the enabled Live tools through the order engine."""
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 
 from google.genai import types
 
@@ -96,18 +96,23 @@ async def dispatch_batch(
     evidence: SpeechEvidence,
     *,
     dispatcher: Callable[..., dict[str, object]] = dispatch,
+    caller: Callable[[types.FunctionCall], Awaitable[dict[str, object]]] | None = None,
 ) -> list[dict[str, object]]:
-    """Run one tool-call batch. Consecutive lookups run concurrently; everything else in order."""
+    """Run one tool-call batch. Consecutive lookups run concurrently; everything else in order.
+
+    `caller` runs a call somewhere else (the MCP server); without it `dispatcher` runs it here."""
+
+    async def run(call: types.FunctionCall) -> dict[str, object]:
+        if caller is not None:
+            return await caller(call)
+        return await asyncio.to_thread(dispatcher, engine, call, evidence)
+
     results: list[dict[str, object]] = []
     lookups: list[types.FunctionCall] = []
 
     async def flush() -> None:
         if lookups:
-            results.extend(
-                await asyncio.gather(
-                    *(asyncio.to_thread(dispatcher, engine, call, evidence) for call in lookups)
-                )
-            )
+            results.extend(await asyncio.gather(*(run(call) for call in lookups)))
             lookups.clear()
 
     for call in calls:
@@ -115,6 +120,6 @@ async def dispatch_batch(
             lookups.append(call)
             continue
         await flush()
-        results.append(await asyncio.to_thread(dispatcher, engine, call, evidence))
+        results.append(await run(call))
     await flush()
     return results

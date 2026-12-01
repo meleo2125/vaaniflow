@@ -354,6 +354,8 @@ class DraftOrderData(ToolData):
     blocked: bool
     speak: str | None = Field(default=None, exclude_if=_is_none)
     notes: list[str] | None = Field(default=None, exclude_if=_is_none)
+    # Products whose quantity is far from the retailer's usual: ask the rep to confirm it first.
+    confirm_quantity: list[str] | None = Field(default=None, exclude_if=_is_none)
 
 
 class RequestApprovalData(ToolData):

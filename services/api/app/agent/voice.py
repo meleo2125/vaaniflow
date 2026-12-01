@@ -25,6 +25,8 @@ from app.engine.confidence import SpeechEvidence
 from app.engine.drafts import OrderEngine
 from app.engine.matching import phonetic, tokens
 from app.engine.trace import conversation_detail
+from app.mcp.host import McpToolHost
+from app.mcp.server import ALLOW
 from app.packs import ActionPack
 
 REASK = "Awaaz clear nahi aayi, dobara bolna?"
@@ -134,6 +136,8 @@ class VoiceTurn:
     evidence: SpeechEvidence | None = None
     rejected: bool = False
     confirmed: bool = False
+    # The draft (id, version) whose read-back the rep's yes answered.
+    confirmed_for: tuple[str, int] | None = None
     readback: tuple[str, int, str] | None = None
     first_audio_at: int | None = None
     tool_ms: int = 0
@@ -149,6 +153,8 @@ class VoiceSession:
         live: LiveSession,
         lexicon: set[str],
         bridge: ApprovalBridge | None = None,
+        *,
+        mcp: bool = False,
     ) -> None:
         self.ws = ws
         self.engine = engine
@@ -164,6 +170,38 @@ class VoiceSession:
         self.turn_lock = asyncio.Lock()
         self.interrupted = False
         self.background: set[asyncio.Task[None]] = set()
+        self.host = (
+            McpToolHost(
+                engine,
+                gate=self._mcp_gate,
+                evidence=lambda: self.turn.evidence or SpeechEvidence(),
+            )
+            if mcp
+            else None
+        )
+
+    def _yes_stands(self) -> bool:
+        """The rep's yes this turn answered the read-back of the draft that is still current."""
+        draft = self.engine.draft
+        return bool(
+            self.turn.confirmed and draft and self.turn.confirmed_for == (draft.id, draft.version)
+        )
+
+    def _mcp_gate(self, name: str, args: dict[str, object]) -> object:
+        """Confirm only on this turn's own direct yes after a spoken read-back."""
+        if name == "confirm_order" and not self._yes_stands():
+            return _tool_failure(
+                "NO_USER_CONFIRMATION",
+                "Read back the current draft and wait for confirmation.",
+                "Speak data.speak, ask 'Confirm karun?' and wait for a new direct yes.",
+            )
+        return ALLOW
+
+    async def _call(self, call: types.FunctionCall) -> dict:
+        """Run one tool call here, or through the MCP server in `mcp` mode."""
+        if self.host is not None:
+            return await self.host.call(call)
+        return await asyncio.to_thread(dispatch, self.engine, call, self.turn.evidence)
 
     async def emit(self, kind: str, **fields: object) -> None:
         await self.ws.send_json({"type": kind, **fields})
@@ -285,8 +323,11 @@ class VoiceSession:
             self.turn.confirmed = bool(
                 draft and self.shown_readback == (draft.id, draft.version) and is_affirmative(text)
             )
+            self.turn.confirmed_for = (
+                (draft.id, draft.version) if draft and self.turn.confirmed else None
+            )
             self.shown_readback = None
-            self.engine.record_user_turn(text if self.turn.confirmed else "")
+            self.engine.record_user_turn(text if self.turn.confirmed else "", heard=text)
         await self._tools()
 
     def _order_evidence(self, raw_text: str) -> SpeechEvidence | None:
@@ -307,7 +348,7 @@ class VoiceSession:
         """Return a failure result when a guard blocks the call, else the call to dispatch."""
         if self.turn.rejected:
             return call, _tool_failure("INVALID_STATE", REASK, f"Say '{REASK}' and nothing else")
-        if call.name == "confirm_order" and not self.turn.confirmed:
+        if call.name == "confirm_order" and not self._yes_stands():
             return call, _tool_failure(
                 "NO_USER_CONFIRMATION",
                 "Read back the current draft and wait for confirmation.",
@@ -322,7 +363,7 @@ class VoiceSession:
         if call.name == "request_approval" and self.bridge is not None:
             self.bridge.watch(data["approval_id"])
             await self.ws.send_json(approval_event(data["approval_id"], data["status"]))
-        elif call.name == "update_order":
+        elif call.name in ("update_order", "draft_order"):
             await self.ws.send_json(draft_event(data))
             if data.get("speak"):
                 self.turn.readback = (data["draft_id"], data["version"], str(data["speak"]))
@@ -349,7 +390,11 @@ class VoiceSession:
                 return
             async with self.engine_lock:
                 batch = await dispatch_batch(
-                    self.engine, lookups, self.turn.evidence, dispatcher=dispatch
+                    self.engine,
+                    lookups,
+                    self.turn.evidence,
+                    dispatcher=dispatch,
+                    caller=self.host.call if self.host else None,
                 )
             for call, result in zip(lookups, batch, strict=True):
                 await answer(call, result)
@@ -365,9 +410,7 @@ class VoiceSession:
             else:
                 await run_lookups()
                 async with self.engine_lock:
-                    result = await asyncio.to_thread(
-                        dispatch, self.engine, call, self.turn.evidence
-                    )
+                    result = await self._call(call)
                 await answer(call, result)
         await run_lookups()
         self.turn.tool_ms += int((monotonic() - started) * 1000)
@@ -391,7 +434,11 @@ class VoiceSession:
         ):
             pack = self.engine.pack
             expected = _readback_words(turn.readback[2], pack)
-            if _readback_words(transcript, pack)[: len(expected)] == expected:
+            spoken = _readback_words(transcript, pack)
+            if any(
+                spoken[start : start + len(expected)] == expected
+                for start in range(len(spoken) - len(expected) + 1)
+            ):
                 self.shown_readback = turn.readback[:2]
             else:
                 await self.emit(
@@ -678,6 +725,8 @@ class VoiceSession:
             await self._approval_event(await self.bridge.events.get())
 
     async def run(self) -> None:
+        if self.host:
+            await self.host.start()
         tasks = {
             asyncio.create_task(self._receive_client()),
             asyncio.create_task(self._receive_live()),
@@ -692,7 +741,11 @@ class VoiceSession:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-            await self.close()
+            try:
+                await self.close()
+            finally:
+                if self.host:
+                    await self.host.stop()
 
     async def close(self) -> None:
         """Drop corrections still waiting for a quiet moment."""

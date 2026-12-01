@@ -140,7 +140,7 @@ async def test_interruption_flushes_and_requires_a_new_completed_readback(monkey
     await session.on_message(transcribed("haan"))
     await session.on_message(tool("confirm", "confirm_order", rep_confirmed=True))
     assert calls[-1] == ("confirm_order", "haan")
-    engine.record_user_turn.assert_called_with("haan")
+    engine.record_user_turn.assert_called_with("haan", heard="haan")
     assert any(call.args[0].get("order_id") == "A-1042" for call in ws.send_json.await_args_list)
 
 

@@ -130,6 +130,7 @@ def test_an_unusual_quantity_is_asked_about_before_anything_else(engine: OrderEn
     assert first.ok and first.data.requires_approval and first.data.speak is None
     assert "QTY_ANOMALY" in [issue.code for issue in first.data.issues]
     assert "confirm the quantity" in first.data.next.lower()
+    assert first.data.confirm_quantity == ["Atta 10 kg bag"]
     # The same words resent within the same rep turn are not the rep repeating it.
     resent = engine.draft_order(order(SHARMA, (ATTA, 100)))
     assert "confirm the quantity" in resent.data.next.lower()
@@ -145,6 +146,18 @@ def test_the_rep_repeating_the_quantity_in_a_later_turn_moves_on_to_approval(
     assert again.data.version == 1 and again.data.requires_approval is True
     assert "request_approval" in again.data.next and again.data.speak is None
     assert engine.approval_offer is not None
+
+
+def test_what_the_rep_said_counts_even_when_the_gateway_records_no_confirmation(
+    engine: OrderEngine,
+) -> None:
+    # The gateways record "" for any turn that is not a yes to a read-back; the words still count.
+    engine.record_user_turn("", heard="Sharma ji 100 bag atta")
+    engine.draft_order(order(SHARMA, (ATTA, 100)))
+    engine.record_user_turn("", heard="")  # noise
+    assert asks_to_confirm(engine.draft_order(order(SHARMA, (ATTA, 100))))
+    engine.record_user_turn("", heard="haan sau bag hi")
+    assert not asks_to_confirm(engine.draft_order(order(SHARMA, (ATTA, 100))))
 
 
 def test_changing_the_anomalous_quantity_starts_the_check_again(engine: OrderEngine) -> None:

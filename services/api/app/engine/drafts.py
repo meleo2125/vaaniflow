@@ -201,6 +201,8 @@ class OrderEngine:
         self.last_version = 0
         self.slate_draft = False
         self.last_user_turn: tuple[datetime, str] | None = None
+        # What the rep actually said on the latest turn, whether or not it was a confirmation.
+        self.last_heard = ""
         self.claims = ClaimLedger()
         # The exact order whose unusual quantity the rep was asked to confirm, and the rep turn
         # it was asked on (draft_order): (customer_id, ((sku_id, qty), ...), turn).
@@ -470,6 +472,13 @@ class OrderEngine:
                 blocked=validation.blocked,
                 speak=speak,
                 notes=notes or None,
+                confirm_quantity=[
+                    line.name
+                    for line in draft.lines
+                    if line.sku_id
+                    in {s.sku_id for s in validation.low_confidence_slots if s.slot == "qty"}
+                ]
+                or None,
                 next=(
                     "Speak the speak field exactly, ask 'Confirm karun?' and wait for the rep."
                     if speak
@@ -486,7 +495,7 @@ class OrderEngine:
         asked = self.anomaly_asked
         if asked is None or asked[:2] != signature or self.user_turns <= asked[2]:
             return frozenset()
-        said = self.last_user_turn[1] if self.last_user_turn else ""
+        said = self.last_heard
         numbers = spoken_numbers(said, self.pack)
         if not (is_affirmative(said) or is_consent(said)):
             return frozenset(line.sku_id for line in draft.lines if line.qty in numbers)
@@ -608,10 +617,14 @@ class OrderEngine:
         if evidence.transcript and not (self.heard and self.heard[-1].turn_id == evidence.turn_id):
             self.heard.append(evidence)
 
-    def record_user_turn(self, final_transcript: str) -> None:
-        """Record a final input turn from the trusted session, outside model tool calls."""
+    def record_user_turn(self, final_transcript: str, *, heard: str | None = None) -> None:
+        """Record a final input turn from the trusted session, outside model tool calls.
+
+        `final_transcript` is what may confirm an order: the gateways pass "" unless the turn is a
+        yes to a shown read-back. `heard` is the rep's real words, for the quantity check."""
         self.user_turns += 1
         self.last_user_turn = (self.clock(), final_transcript.strip())
+        self.last_heard = (final_transcript if heard is None else heard).strip()
 
     @_traced
     def readback(self) -> ToolResult[ReadbackData]:
