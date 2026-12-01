@@ -486,25 +486,62 @@ def test_an_item_with_a_wrong_id_stays_visible_instead_of_vanishing(rep: Rep) ->
     assert result.data.speak is None
 
 
-def test_a_wrong_id_does_not_wipe_a_line_it_names(rep: Rep) -> None:
+def test_a_wrong_id_on_a_named_line_changes_nothing_and_stays_visible(rep: Rep) -> None:
     rep.says(
-        "Sharma ji ke yahan 3 bag das kilo atta",
-        {"customer": {"query": "Sharma ji"}, "items": [item("10 kilo atta", 3, unit="bag")]},
+        "Sharma ji ke yahan 8 bag das kilo atta aur 10 case Parle-G",
+        {
+            "customer": {"query": "Sharma ji"},
+            "items": [item("10 kilo atta", 8, unit="bag"), item("Parle-G", 10, unit="case")],
+        },
     )
     result = rep.says(
-        "nahi, 4 bag das kilo atta",
+        "tel 4 case",
         {
             "items": [
                 {
-                    "line": "L1",
-                    "sku": {"id": "SKU-OIL-1", "heard": "das kilo atta"},
+                    "line": "L2",
+                    "sku": {"id": "SKU-ATTA-10", "heard": "tel"},
                     "qty": 4,
-                    "unit": "bag",
+                    "unit": "case",
                 }
             ]
         },
     )
-    assert [(ln.sku_id, ln.qty) for ln in result.data.lines] == [(ATTA, 4)]
+    by_line = {ln.line: ln for ln in result.data.lines}
+    assert (by_line["L1"].sku_id, by_line["L1"].qty) == (ATTA, 8)
+    assert (by_line["L2"].sku_id, by_line["L2"].qty) == (PARLE, 10)
+    assert sorted(ln.status for ln in result.data.lines) == ["not_found", "ok", "ok"]
+    assert result.data.speak is None
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        {"sku": {"query": "zzzz"}},
+        {"sku": {"id": "SKU-ATTA-10", "heard": "tel"}},
+    ],
+)
+def test_a_remove_that_finds_nothing_is_reported_not_ignored(rep: Rep, target: dict) -> None:
+    rep.says(
+        "Sharma ji ke yahan 8 bag das kilo atta",
+        {"customer": {"query": "Sharma ji"}, "items": [item("10 kilo atta", 8, unit="bag")]},
+    )
+    result = rep.says("tel hata do", {"items": [{**target, "remove": True}]})
+    assert [(ln.sku_id, ln.qty) for ln in result.data.lines] == [(ATTA, 8)]
+    assert result.data.speak is None
+    assert result.data.next is not None and "which" in result.data.next.lower()
+
+
+def test_removing_an_existing_line_still_works(rep: Rep) -> None:
+    rep.says(
+        "Sharma ji ke yahan 8 bag das kilo atta aur 10 case Parle-G",
+        {
+            "customer": {"query": "Sharma ji"},
+            "items": [item("10 kilo atta", 8, unit="bag"), item("Parle-G", 10, unit="case")],
+        },
+    )
+    result = rep.says("Parle-G hata do", {"items": [{"sku": {"query": "Parle-G"}, "remove": True}]})
+    assert [ln.sku_id for ln in result.data.lines] == [ATTA]
 
 
 def test_atta_with_a_quantity_corrects_the_one_atta_line_in_the_draft(rep: Rep) -> None:

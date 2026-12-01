@@ -276,6 +276,8 @@ class SlateMerge:
                 slate.turns,
                 self.evidence,
             )
+            if resolved.problem == "rejected":
+                target = None  # a wrong id never edits the line it names; the item stays visible
             held = [
                 ln
                 for ln in slate.lines
@@ -316,15 +318,16 @@ class SlateMerge:
         if item.remove or item.qty == 0:
             if target is not None:
                 slate.lines = [ln for ln in slate.lines if ln.key != target.key]
+            else:
+                slate.unplaced = tuple(ln.key for ln in slate.lines)  # ask which item
             return
-        existing = target is not None
         if target is None:
             slate.counter += 1
             target = Line(key=f"L{slate.counter}")
             self.fresh.add(target.key)
             slate.lines.append(target)
         line = target
-        if resolved is not None and not (resolved.problem == "rejected" and existing):
+        if resolved is not None:
             if resolved.entity_id is not None:
                 line = replace(line, sku_id=resolved.entity_id, options=(), sku_turn=resolved.turn)
             else:
@@ -339,7 +342,8 @@ class SlateMerge:
             return True
         sku = self.skus.get(line.sku_id) if line.sku_id else None
         ref = item.sku
-        words = (ref.heard if ref.id is not None else ref.query) if ref else None
+        proven = ref is not None and ref.id is not None and ref.heard is not None
+        words = (ref.heard if proven else ref.query) if ref else None
         if sku is None or words is None or item.qty is None:
             return False
         forms, target = _forms(self.evidence.transcript or "", self.pack), _forms(words, self.pack)
