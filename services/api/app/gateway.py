@@ -176,6 +176,7 @@ class TypedSession:
             # Nothing was confirmed here: "cancel karo" may mean the draft, so the model handles it.
 
         evidence = await asyncio.to_thread(turn_evidence, self.engine, text, uuid4().hex)
+        self.engine.hear(evidence)
         await self.live.send_client_content(
             turns=types.Content(role="user", parts=[types.Part(text=text)]),
             turn_complete=True,

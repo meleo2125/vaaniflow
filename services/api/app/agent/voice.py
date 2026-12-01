@@ -276,6 +276,8 @@ class VoiceSession:
         await self.emit("state", value="thinking")
         async with self.engine_lock:
             self.turn.evidence = await asyncio.to_thread(self._order_evidence, text)
+            if self.turn.evidence is not None:
+                self.engine.hear(self.turn.evidence)
         if self.turn.evidence is None:
             await self._reject()
         else:

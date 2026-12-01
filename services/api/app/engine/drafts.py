@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -23,7 +24,7 @@ from app.engine.confidence import SpeechEvidence
 from app.engine.disambiguation import Candidate, ResolutionContext, resolve_entity
 from app.engine.matching import spoken_alias
 from app.engine.policy import OrderPolicy
-from app.engine.slate import Slate, SlateMerge
+from app.engine.slate import WINDOW, Slate, SlateMerge
 from app.engine.trace import TraceSink, best_effort, emit
 from app.engine.undo import ALREADY_DISPATCHED, commit_undo
 from app.engine.validate import OrderValidationData, evaluate_draft
@@ -190,6 +191,8 @@ class OrderEngine:
         self.user_turns = 0
         self.draft: Draft | None = None
         self.slate = Slate()
+        # The rep's last turns, tool call or not (D-82): the evidence window for update_order.
+        self.heard: deque[SpeechEvidence] = deque(maxlen=WINDOW)
         self.committed_slate: tuple[str, Slate] | None = None
         self.replaces: str | None = None
         self.amending_customer: str | None = None
@@ -444,6 +447,11 @@ class OrderEngine:
         return ToolSuccess[OrderValidationData](
             ok=True, code="OK", message="Draft checked.", data=data
         )
+
+    def hear(self, evidence: SpeechEvidence) -> None:
+        """Remember one of the rep's own turns, whether or not the model calls a tool on it."""
+        if evidence.transcript and not (self.heard and self.heard[-1].turn_id == evidence.turn_id):
+            self.heard.append(evidence)
 
     def record_user_turn(self, final_transcript: str) -> None:
         """Record a final input turn from the trusted session, outside model tool calls."""
@@ -788,6 +796,9 @@ class OrderEngine:
         context = ResolutionContext(route=self.route, day=today, route_day=today)
 
         def merge() -> None:
+            if self.heard:
+                self.slate.turns.clear()
+                self.slate.turns.extend(self.heard)
             SlateMerge(self.slate, self.pack, customers, skus, context, evidence).apply(patch)
 
         merge()
