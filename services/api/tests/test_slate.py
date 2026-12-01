@@ -405,3 +405,49 @@ def test_a_spoken_pack_size_in_a_product_name_resolves(rep: Rep, said: str, sku:
         {"customer": {"query": "Sharma ji"}, "items": [item(said, 3, unit="bag")]},
     )
     assert [line.sku_id for line in result.data.lines] == [sku]
+
+
+def test_a_not_found_item_survives_a_different_item_in_a_later_turn(rep: Rep) -> None:
+    first = rep.says(
+        "Sharma ji ke yahan 8 bag xyzzy namkeen",
+        {"customer": {"query": "Sharma ji"}, "items": [item("xyzzy namkeen", 8, unit="bag")]},
+    )
+    assert [line.status for line in first.data.lines] == ["not_found"]
+    second = rep.says("aur 10 case Parle-G", {"items": [item("Parle-G", 10, unit="case")]})
+    assert sorted(line.status for line in second.data.lines) == ["not_found", "ok"]
+    assert second.data.speak is None
+
+
+def test_the_model_can_replace_a_not_found_item_by_naming_its_line(rep: Rep) -> None:
+    first = rep.says(
+        "Sharma ji ke yahan 8 bag xyzzy namkeen",
+        {"customer": {"query": "Sharma ji"}, "items": [item("xyzzy namkeen", 8, unit="bag")]},
+    )
+    key = first.data.lines[0].line
+    second = rep.says(
+        "nahi, 10 case Parle-G",
+        {"items": [item("Parle-G", 10, unit="case", line=key)]},
+    )
+    assert [(ln.sku_id, ln.qty) for ln in second.data.lines] == [(PARLE, 10)]
+
+
+def test_an_ambiguous_item_is_narrowed_by_the_next_turn(rep: Rep) -> None:
+    first = rep.says(
+        "Sharma ji ke yahan 3 bag atta",
+        {"customer": {"query": "Sharma ji"}, "items": [item("atta", 3, unit="bag")]},
+    )
+    assert [line.status for line in first.data.lines] == ["ambiguous"]
+    second = rep.says("das kilo wala", {"items": [item("das kilo atta")]})
+    assert [(ln.sku_id, ln.qty, ln.status) for ln in second.data.lines] == [(ATTA, 3, "ok")]
+
+
+def test_a_quantity_only_item_cannot_overwrite_a_line_made_in_the_same_patch(rep: Rep) -> None:
+    result = rep.says(
+        "Sharma ji ke yahan 8 bag xyzzy namkeen 10",
+        {
+            "customer": {"query": "Sharma ji"},
+            "items": [item("xyzzy namkeen", 8, unit="bag"), {"qty": 10}],
+        },
+    )
+    assert [(ln.qty, ln.status) for ln in result.data.lines] == [(8, "not_found")]
+    assert result.data.speak is None

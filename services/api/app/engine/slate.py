@@ -286,13 +286,20 @@ class SlateMerge:
             if same is not None:
                 target = same
             elif target is None:
+                # Only an ambiguous line is narrowed by a later item, and only when this item
+                # resolves into that line's options. A not-found line stays until the model
+                # names it with `line`, so an item the rep said is never replaced silently.
+                narrowed = {resolved.entity_id, *resolved.options} - {None}
                 unresolved = [
-                    ln for ln in slate.lines if ln.sku_id is None and ln.key not in self.fresh
+                    ln
+                    for ln in slate.lines
+                    if ln.sku_id is None and ln.key not in self.fresh and narrowed & set(ln.options)
                 ]
                 target = unresolved[0] if len(unresolved) == 1 else None
         elif target is None:
-            needing = [ln for ln in slate.lines if ln.qty is None or ln.unbound]
-            only = needing if len(needing) == 1 else slate.lines if len(slate.lines) == 1 else []
+            lines = [ln for ln in slate.lines if ln.key not in self.fresh]
+            needing = [ln for ln in lines if ln.qty is None or ln.unbound]
+            only = needing if len(needing) == 1 else lines if len(lines) == 1 else []
             if len(only) != 1:
                 slate.unplaced = tuple(ln.key for ln in slate.lines)
                 return
