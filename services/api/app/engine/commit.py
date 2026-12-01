@@ -73,7 +73,7 @@ def _confirmation_gate(
     turn: tuple[datetime, str] | None,
 ) -> str | None:
     validation = draft.validation
-    if validation is not None and validation.requires_approval:
+    if validation is not None and validation.requires_approval and draft.approval_id is None:
         return "APPROVAL_PENDING"
     if draft.readback_version != draft.version or draft.readback_at is None:
         return "READBACK_REQUIRED"
@@ -125,12 +125,45 @@ def _commit(
             return "NOT_FOUND", None
         skus[sku_id] = Sku.model_validate(row)
 
+    orders = client.collection("orders")
+    # An approved order already holds its stock and exists as pending_approval.
+    held = None
+    if draft.approval_id is not None:
+        approval = (
+            client.collection("approvals")
+            .document(draft.approval_id)
+            .get(transaction=transaction)
+            .to_dict()
+        )
+        if (
+            approval is None
+            or approval.get("draft_id") != draft.id
+            or approval.get("draft_version") != draft.version
+            or approval["status"] == "pending"
+        ):
+            return "APPROVAL_PENDING", None
+        if approval["status"] != "approved":
+            return "INVALID_STATE", None
+        held = orders.document(approval["order_id"])
+        pending = held.get(transaction=transaction).to_dict()
+        if (
+            pending is None
+            or pending["status"] != "pending_approval"
+            or pending.get("idempotency_key") != key
+        ):
+            return "INVALID_STATE", None
+        skus = {
+            line.sku_id: skus[line.sku_id].model_copy(
+                update={"reserved": max(0, skus[line.sku_id].reserved - line.qty)}
+            )
+            for line in draft.lines
+        }
+
     if any(skus[line.sku_id].stock - skus[line.sku_id].reserved < line.qty for line in draft.lines):
         return "OUT_OF_STOCK", None
     if any(skus[line.sku_id].order_line(line.sku_id, line.qty) != line for line in draft.lines):
         return "READBACK_REQUIRED", None
 
-    orders = client.collection("orders")
     recent = (
         orders.where(filter=FieldFilter("customer_id", "==", draft.customer_id))
         .where(filter=FieldFilter("created_at", ">=", now - policy.duplicate_window))
@@ -141,22 +174,29 @@ def _commit(
         customer,
         draft.lines,
         skus,
-        [doc.to_dict() or {} for doc in recent],
+        [
+            doc.to_dict() or {}
+            for doc in recent
+            if (doc.to_dict() or {}).get("idempotency_key") != key
+        ],
         now,
     )
     tier = highest_tier(issues)
     if tier == "T3":
         return next(issue.code for issue in issues if issue.tier == "T3"), None
-    if tier == "T2":
+    if tier == "T2" and held is None:
         return "APPROVAL_PENDING", None
 
-    counter = client.collection("counters").document("orders")
-    current = counter.get(transaction=transaction).to_dict() or {}
-    number = current.get("value", FIRST_ORDER_NUMBER - 1) + 1
-    order = orders.document(f"A-{number:04d}")
-    while order.get(transaction=transaction).exists:
-        number += 1
+    if held is not None:
+        order = held
+    else:
+        counter = client.collection("counters").document("orders")
+        current = counter.get(transaction=transaction).to_dict() or {}
+        number = current.get("value", FIRST_ORDER_NUMBER - 1) + 1
         order = orders.document(f"A-{number:04d}")
+        while order.get(transaction=transaction).exists:
+            number += 1
+            order = orders.document(f"A-{number:04d}")
 
     # An order this session undid and the rep re-entered is linked both ways (D-66).
     link = None
@@ -170,28 +210,54 @@ def _commit(
         ):
             link = old_ref
 
-    transaction.set(counter, {"value": number})
+    if held is None:
+        transaction.set(counter, {"value": number})
     if link is not None:
         transaction.update(link, {"replaced_by": order.id})
-    transaction.create(
-        order,
-        {
-            "customer_id": draft.customer_id,
-            "rep_id": rep_id,
-            "session_id": session_id,
-            "status": "confirmed",
-            "lines": [line.model_dump() for line in draft.lines],
-            "total": draft.total,
-            "idempotency_key": key,
-            "created_at": now,
-            "confirmed_at": now,
-            "source": "voice",
-            "readback_version": draft.version,
-            **({"replaces": replaces} if link is not None else {}),
-        },
-    )
+    fields = {
+        "customer_id": draft.customer_id,
+        "rep_id": rep_id,
+        "session_id": session_id,
+        "status": "confirmed",
+        "lines": [line.model_dump() for line in draft.lines],
+        "total": draft.total,
+        "idempotency_key": key,
+        "created_at": now,
+        "confirmed_at": now,
+        "source": "voice",
+        "readback_version": draft.version,
+        **({"replaces": replaces} if link is not None else {}),
+    }
+    if held is None:
+        transaction.create(order, fields)
+    else:
+        transaction.update(
+            order,
+            {
+                "status": "confirmed",
+                "confirmed_at": now,
+                "readback_version": draft.version,
+                **({"replaces": replaces} if link is not None else {}),
+            },
+        )
     for line in draft.lines:
-        transaction.update(sku_refs[line.sku_id], {"stock": skus[line.sku_id].stock - line.qty})
+        sku = skus[line.sku_id]
+        transaction.update(
+            sku_refs[line.sku_id],
+            {"stock": sku.stock - line.qty, "reserved": sku.reserved},
+        )
+        if held is not None:
+            # Undo the reservation entry so the movements still sum to -qty.
+            transaction.create(
+                client.collection("stock_movements").document(),
+                {
+                    "sku_id": line.sku_id,
+                    "order_id": order.id,
+                    "delta": line.qty,
+                    "reason": "release",
+                    "created_at": now,
+                },
+            )
         transaction.create(
             client.collection("stock_movements").document(),
             {

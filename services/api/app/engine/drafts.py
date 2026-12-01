@@ -13,9 +13,11 @@ from typing import Concatenate
 from firebase_admin.firestore import Client
 from pydantic import ValidationError
 
+from app.agent.evidence import is_consent
 from app.connectors.firestore import ErpConnector, Record
+from app.engine import approvals
 from app.engine.catalog import Customer, Sku
-from app.engine.commit import commit_order
+from app.engine.commit import commit_order, idempotency_key
 from app.engine.confidence import SpeechEvidence
 from app.engine.disambiguation import Candidate, ResolutionContext, resolve_entity
 from app.engine.matching import spoken_alias
@@ -27,6 +29,7 @@ from app.engine.validate import OrderValidationData, evaluate_draft
 from app.packs import ActionPack
 from app.tool_models import (
     Ambiguity,
+    ApprovalReason,
     ConfirmOrderData,
     ConfirmOrderInput,
     CustomerMatch,
@@ -37,6 +40,8 @@ from app.tool_models import (
     OpenToolData,
     OrderLine,
     ReadbackData,
+    RequestApprovalData,
+    RequestApprovalInput,
     SkuMatch,
     SlateCustomer,
     SlateLine,
@@ -115,6 +120,7 @@ class Draft:
     readback_version: int | None = None
     readback_at: datetime | None = None
     approved_version: int | None = None
+    approval_id: str | None = None
 
     @property
     def total(self) -> int:
@@ -129,6 +135,7 @@ class Draft:
             readback_version=None,
             readback_at=None,
             approved_version=None,
+            approval_id=None,
             **changes,
         )
 
@@ -150,6 +157,8 @@ class OrderEngine:
         rep_id: str | None = None,
         on_order_change: Callable[[str, str], None] | None = None,
         catalog: tuple[list[Record], list[Record]] | None = None,
+        notify_owner: Callable[[str, str], str | None] | None = None,
+        on_approval: Callable[[dict[str, object]], None] | None = None,
     ) -> None:
         self.erp = erp
         self.pack = pack
@@ -163,6 +172,9 @@ class OrderEngine:
         self.on_order_change = on_order_change
         self.policy = OrderPolicy(pack)
         self.catalog = catalog
+        self.notify_owner = notify_owner
+        self.on_approval = on_approval
+        self.approval_offer: tuple[str, int] | None = None
         self.draft: Draft | None = None
         self.slate = Slate()
         self.committed_slate: tuple[str, Slate] | None = None
@@ -412,7 +424,7 @@ class OrderEngine:
                 "Some slots need clarification.",
                 "Re-ask the flagged slots first.",
             )
-        if draft.validation.requires_approval:
+        if draft.validation.requires_approval and not self._approved(draft):
             return _failure("APPROVAL_PENDING", *_CONFIRM_ERRORS["APPROVAL_PENDING"])
         speak = self._readback_text(draft)
         if speak is None:
@@ -429,6 +441,144 @@ class OrderEngine:
                 next="Speak the read-back, ask 'Confirm karun?' and wait for the rep.",
             ),
         )
+
+    def _approved(self, draft: Draft) -> bool:
+        """True only if Firestore holds an approved approval for exactly this draft version."""
+        if draft.approval_id is None or self.firestore is None:
+            return False
+        approval = approvals.get_approval(self.firestore, draft.approval_id)
+        return bool(
+            approval
+            and approval["status"] == "approved"
+            and approval["draft_id"] == draft.id
+            and approval["draft_version"] == draft.version
+        )
+
+    @_traced
+    def request_approval(
+        self,
+        proposal: dict[str, object],
+        *,
+        evidence: SpeechEvidence = NO_SPEECH,
+    ) -> ToolResult[RequestApprovalData]:
+        try:
+            args = RequestApprovalInput.model_validate(proposal)
+        except ValidationError:
+            return _failure("INVALID_STATE", "Use one approval reason code.")
+        draft = self.draft
+        validation = draft.validation if draft else None
+        if (
+            draft is None
+            or validation is None
+            or not validation.requires_approval
+            or validation.blocked
+            or validation.low_confidence_slots
+        ):
+            return _failure("INVALID_STATE", "This draft does not need owner approval.")
+        if self.firestore is None or self.rep_id is None:
+            return _failure("INTERNAL_ERROR", "Order storage is unavailable.")
+        if self.approval_offer != (draft.id, draft.version) or not is_consent(
+            evidence.transcript or ""
+        ):
+            return _failure(
+                "NO_USER_CONFIRMATION",
+                "The rep has not agreed to ask the owner.",
+                "Explain the reason, ask 'Owner se approval maangu?' and wait for a direct yes.",
+            )
+        code, approval_id, order_id = approvals.request_approval(
+            self.firestore,
+            draft,
+            self.policy,
+            session_id=self.session_id,
+            rep_id=self.rep_id,
+            reason=args.reason_code,
+            now=self.clock(),
+            order_key=idempotency_key(self.session_id, draft.id, draft.version),
+        )
+        if approval_id is None:
+            messages = {
+                "OUT_OF_STOCK": "Available stock has changed.",
+                "CUSTOMER_ON_HOLD": "The retailer is on hold.",
+                "SKU_DISCONTINUED": "An item is discontinued.",
+            }
+            return _failure(
+                code, messages.get(code, "Approval cannot be requested for this draft.")
+            )
+        self.draft = replace(draft, approval_id=approval_id)
+        if code == "OK":
+            if self.on_approval is not None:
+                approvals.listen(approval_id, self.on_approval)
+            sent = self._send_owner_request(
+                approval_id, order_id or "", self.draft, args.reason_code
+            )
+        else:
+            sent = (approvals.get_approval(self.firestore, approval_id) or {}).get("sent_via")
+        status = (approvals.get_approval(self.firestore, approval_id) or {}).get(
+            "status", "pending"
+        )
+        self.emit_trace(
+            self.session_id,
+            "human_gate",
+            "human",
+            "request_approval",
+            "gate",
+            0,
+            {"approval_id": approval_id, "reason": args.reason_code, "sent_via": sent},
+        )
+        return ToolSuccess[RequestApprovalData](
+            ok=True,
+            code=code,
+            message="The owner has been asked."
+            if status == "pending"
+            else f"Approval is {status}.",
+            data=RequestApprovalData(
+                approval_id=approval_id,
+                status=status,
+                sent_via="whatsapp" if sent == "whatsapp" else "erp",
+                next=(
+                    "Tell the rep the owner has been asked and the answer will arrive here."
+                    if sent == "whatsapp"
+                    else "Tell the rep the WhatsApp message could not be sent; the owner can "
+                    "approve in the ERP screen."
+                ),
+            ),
+        )
+
+    def _send_owner_request(
+        self, approval_id: str, order_id: str, draft: Draft, reason: ApprovalReason
+    ) -> str:
+        """Ask the owner on WhatsApp. A failed send leaves the approval pending in the ERP."""
+        assert self.firestore is not None
+        validation = draft.validation
+        assert validation is not None
+        customer = Customer.model_validate(self.erp.get_customer(draft.customer_id))
+        items = ", ".join(f"{line.qty} {line.unit} {line.name}" for line in draft.lines)
+        credit = validation.credit
+        text = (
+            f"Approval {approval_id} for order {order_id}: {customer.name}, {items}, "
+            f"total Rs {draft.total:,}. Reason: "
+            f"{approvals.owner_approval_reason(reason, validation.issues)}. "
+            f"Credit: projected Rs {credit.projected:,} against limit Rs {credit.limit:,}."
+        )
+        wa_message_id = None
+        if self.notify_owner is not None:
+            try:
+                wa_message_id = self.notify_owner(approval_id, text)
+            except Exception as error:
+                logger.warning("Owner WhatsApp send failed (%s)", type(error).__name__)
+        approvals.record_delivery(self.firestore, approval_id, wa_message_id)
+        return "whatsapp" if wa_message_id else "erp"
+
+    def _supersede_approval(self) -> None:
+        """A new draft version needs its own approval; withdraw the old one and its reservation."""
+        old = self.draft.approval_id if self.draft else None
+        if old and self.firestore is not None:
+            approvals.cancel_approval(self.firestore, old, now=self.clock())
+            approvals.unlisten(old)
+
+    def close(self) -> None:
+        if self.draft and self.draft.approval_id:
+            approvals.unlisten(self.draft.approval_id)
 
     def _readback_text(self, draft: Draft) -> str | None:
         customer = self.erp.get_customer(draft.customer_id)
@@ -593,6 +743,7 @@ class OrderEngine:
         reheard = bool(heard_now)
         checked = replace(evidence, quantities=heard_now)
         if not unchanged:
+            self._supersede_approval()
             self.slate_draft = True
             self.draft = Draft(
                 id=self.draft_id,
@@ -611,6 +762,14 @@ class OrderEngine:
         validation = draft.validation
         if validation is None:
             return data.model_copy(update={"next": "Add the missing details."})
+        self.approval_offer = None
+        if (
+            validation.requires_approval
+            and not validation.blocked
+            and not validation.low_confidence_slots
+            and draft.approval_id is None
+        ):
+            self.approval_offer = (draft.id, draft.version)
         speak = None
         if (
             (not unchanged or reheard)

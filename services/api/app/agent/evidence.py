@@ -146,3 +146,13 @@ def typed_quantities(
             if unit in _units(pack, selling_unit):
                 amounts.setdefault(sku_id, set()).add(qty)
     return {sku_id: next(iter(values)) for sku_id, values in amounts.items() if len(values) == 1}
+
+
+_CONSENT = {"haan", "han", "haa", "ha", "yes", "ok", "okay", "theek", "हाँ", "हां", "ஆம்"}
+_REFUSAL = {"nahi", "nahin", "nhi", "no", "mat", "नहीं", "मत", "இல்லை"}
+
+
+def is_consent(text: str) -> bool:
+    """A direct yes, even with a few more words ("haan, maang lo"), and no refusal or question."""
+    words = set(tokens(text))
+    return "?" not in text and bool(words & _CONSENT) and not words & _REFUSAL
