@@ -119,3 +119,10 @@ Known gaps: expiry timers are in-process; a restart loses a pending approval's t
 gcloud run services update $S --project=$P --region=$R --min=0        # stop idle cost
 gcloud run services delete $S --project=$P --region=$R                # remove the service
 ```
+
+## 8. Conversation logging (rehearsal only)
+`TRACE_CONVERSATION=true` makes the gateway store what the rep and the agent said in `trace_events`, shown on `/trace` (D-81). Those events are readable by anyone (demo rules, D-75), so turn it on for a rehearsal and remove it before recording the demo or submitting:
+```bash
+gcloud run services update $S --project=$P --region=$R --update-env-vars=TRACE_CONVERSATION=true
+gcloud run services update $S --project=$P --region=$R --remove-env-vars=TRACE_CONVERSATION
+```

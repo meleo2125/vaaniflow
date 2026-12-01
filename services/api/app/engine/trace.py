@@ -142,3 +142,15 @@ class TraceWriter:
             except Exception as error:
                 self.dropped += 1
                 logger.warning("Trace write dropped (%s)", type(error).__name__)
+
+
+TRACE_TEXT_LIMIT = 1000  # a spoken turn is far shorter; this only bounds a runaway reply
+
+
+def conversation_detail(text: str, **extra: object) -> dict[str, object]:
+    """Trace detail for one spoken or typed turn (D-81). The words go in only while
+    TRACE_CONVERSATION is true, because the demo rules let anyone read trace_events."""
+    detail: dict[str, object] = {"chars": len(text), **extra}
+    if os.getenv("TRACE_CONVERSATION", "").lower() in {"1", "true"}:
+        detail["text"] = text[:TRACE_TEXT_LIMIT]
+    return detail

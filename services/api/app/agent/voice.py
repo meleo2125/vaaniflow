@@ -24,10 +24,10 @@ from app.engine.claims import error_message, model_correction
 from app.engine.confidence import SpeechEvidence
 from app.engine.drafts import OrderEngine
 from app.engine.matching import phonetic, tokens
+from app.engine.trace import conversation_detail
 from app.packs import ActionPack
 
 REASK = "Awaaz clear nahi aayi, dobara bolna?"
-TRACE_TEXT_LIMIT = 1000  # a spoken turn is far shorter; this only bounds a runaway reply
 # D-52 uses explicit pack and command vocabulary. Filler words are deliberately absent.
 COMMANDS = frozenset(
     "order likh likho confirm confirmation undo cancel wapas dobara nahi nahin nhi no na "
@@ -174,7 +174,7 @@ class VoiceSession:
         self.engine.record_user_turn("")
         if notify:
             await self.emit("transcript.agent", text=REASK, final=True)
-            self._trace("speak", "agent", "agent_text", 0, {"text": REASK})
+            self._trace("speak", "agent", "agent_text", 0, conversation_detail(REASK))
         await asyncio.to_thread(
             self.engine.emit_trace,
             self.engine.session_id,
@@ -271,11 +271,7 @@ class VoiceSession:
                 "system",
                 "transcript_final",
                 self._ms_since_speech_end(),
-                {
-                    "chars": len(text),
-                    "speech_end_seen": self.speech_end_rx is not None,
-                    "text": text[:TRACE_TEXT_LIMIT],  # D-81: the conversation is kept
-                },
+                conversation_detail(text, speech_end_seen=self.speech_end_rx is not None),
             )
         await self.emit("state", value="thinking")
         async with self.engine_lock:
@@ -382,7 +378,7 @@ class VoiceSession:
         transcript = "".join(turn.output_parts).strip()
         if transcript:
             await self.emit("transcript.agent", text=transcript, final=True)
-            self._trace("speak", "agent", "agent_text", 0, {"text": transcript[:TRACE_TEXT_LIMIT]})
+            self._trace("speak", "agent", "agent_text", 0, conversation_detail(transcript))
             await self._check_claim(turn, transcript)
         draft = self.engine.draft
         if (

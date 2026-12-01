@@ -24,7 +24,7 @@ from app.agent.voice import VoiceSession, voice_lexicon
 from app.connectors.firestore import FirestoreConnector
 from app.engine.claims import error_message, rep_correction
 from app.engine.drafts import OrderEngine
-from app.engine.trace import TraceWriter
+from app.engine.trace import TraceWriter, conversation_detail
 from app.packs import load_pack
 
 router = APIRouter()
@@ -87,7 +87,13 @@ class TypedSession:
     async def _agent_text(self, text: str) -> None:
         await self.ws.send_json({"type": "transcript.agent", "text": text, "final": True})
         self.engine.emit_trace(
-            self.engine.session_id, "speak", "agent", "agent_text", "ok", 0, {"text": text[:1000]}
+            self.engine.session_id,
+            "speak",
+            "agent",
+            "agent_text",
+            "ok",
+            0,
+            conversation_detail(text),
         )
 
     async def _order_update(self, data: dict) -> None:
@@ -142,7 +148,7 @@ class TypedSession:
             "transcript_final",
             "ok",
             0,
-            {"chars": len(text), "text": text[:1000]},
+            conversation_detail(text),
         )
         await self.ws.send_json({"type": "state", "value": "thinking"})
         if is_yes:
