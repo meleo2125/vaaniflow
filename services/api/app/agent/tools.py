@@ -50,6 +50,8 @@ def dispatch(
         if isinstance(query, str):
             read = engine.stock_check if name == "stock_check" else engine.recent_orders
             return read(query).model_dump(mode="json")
+    elif name == "draft_order":
+        return engine.draft_order(args, evidence=evidence).model_dump(mode="json")
     elif name == "update_order":
         return engine.update_order(args, evidence=evidence).model_dump(mode="json")
     elif name == "request_approval":

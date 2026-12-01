@@ -154,6 +154,20 @@ ui:
 # The model answers questions with these read-only tools; only update_order, request_approval,
 # confirm_order and undo_order can change a record, and only through the engine.
 read_tools: [list_customers, stock_check, recent_orders]
+# Tools served over MCP (docs/MCP_ARCHITECTURE.md). read: no effect. draft: only the session's
+# draft. gated: writes through the engine and is served only to a host that supplies a gate.
+access:
+  find_customer: read
+  find_sku: read
+  list_customers: read
+  stock_check: read
+  recent_orders: read
+  draft_order: draft
+  request_approval: gated
+  confirm_order: gated
+  undo_order: gated
+# What a client with no rep present may call. Never a draft or a write.
+http_tools: [find_customer, find_sku, list_customers, stock_check, recent_orders]
 # A voice turn of at least this many real words reaches the model even with no pack word in it.
 open_question_min_words: 3
 open_question_words: [kya, kitna, kitne, kitni, kaun, kaunsa, kaunse, kaise, kab, kahan, kyun, kuch, bata, batao, bataiye, dikhao, what, which, who, how, when, where, why, show, list, tell, stock, retailer, retailers, customer, customers, orders, balance, "என்ன", "எவ்வளவு", "எது", "யார்", "எங்கே", "க்யா", "कितना", "कितने", "कौन", "क्या", "बताओ"]

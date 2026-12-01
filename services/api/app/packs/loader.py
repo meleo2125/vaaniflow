@@ -8,6 +8,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
+from app.mcp.registry import REQUIRED_ACCESS
 from app.tool_models import TOOL_MODELS, ToolInput
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -97,6 +98,11 @@ class ActionPack(PackModel):
     prompt_fragments: dict[str, str]
     # Read-only tools the model may call to answer questions (D-78), named in the contract.
     read_tools: list[str] = Field(default_factory=list)
+    # Tools served over MCP, by access class (docs/MCP_ARCHITECTURE.md): read changes nothing,
+    # draft only changes the session's draft, gated writes through the engine behind a host gate.
+    access: dict[str, Literal["read", "draft", "gated"]] = Field(default_factory=dict)
+    # The subset that may be served to a client with no rep present (read tools only).
+    http_tools: list[str] = Field(default_factory=list)
     # A voice turn with this many real words is a question for the model, not noise (D-77).
     open_question_min_words: int = Field(default=3, ge=2)
     # ...and has at least one of these (a question word or a noun the read tools answer).
@@ -125,4 +131,20 @@ def load_pack(pack_id: str) -> ActionPack:
     pack = ActionPack.model_validate({**raw, "tools": tools})
     if set(pack.read_tools) - tools.keys():
         raise ValueError(f"read_tools not declared in the contract for pack: {pack_id}")
+    check_access(pack)
     return pack
+
+
+def check_access(pack: ActionPack) -> None:
+    """A pack may serve only handled tools, each with exactly the class the registry requires."""
+    if set(pack.access) - pack.tools.keys() or set(pack.http_tools) - pack.tools.keys():
+        raise ValueError(f"MCP tools not declared in the contract for pack: {pack.id}")
+    for name, access in pack.access.items():
+        required = REQUIRED_ACCESS.get(name)
+        if required is not None and access != required:
+            raise ValueError(f"{name} must be {required}, not {access}, in pack: {pack.id}")
+    for name in pack.http_tools:
+        if pack.access.get(name) != "read" or REQUIRED_ACCESS.get(name) != "read":
+            raise ValueError(f"{name} is not a read tool and cannot be in http_tools: {pack.id}")
+    if pack.access and set(pack.read_tools) - {n for n, a in pack.access.items() if a == "read"}:
+        raise ValueError(f"read_tools must be tagged read in access for pack: {pack.id}")

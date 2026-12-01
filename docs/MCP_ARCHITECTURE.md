@@ -96,18 +96,11 @@ over HTTP the GATED tools do not exist.
 A pack stays one folder: `packs/<id>/pack.yaml` + its section of `contracts/tools.json`. Additions:
 
 ```yaml
-tools:                      # replaces read_tools (D-78); every tool the pack serves
-  find_customer:   {access: read}
-  find_sku:        {access: read}
-  list_customers:  {access: read}
-  stock_check:     {access: read}
-  recent_orders:   {access: read}
-  draft_order:     {access: draft}
-  request_approval: {access: gated}
-  confirm_order:   {access: gated}
-  undo_order:      {access: gated}
-expose_http: [find_customer, find_sku, list_customers, stock_check, recent_orders, credit_exposure]
-gate: {open_question_min_words: 3, open_question_words: [...]}   # unchanged meaning, D-77
+access:                     # what the MCP server serves for this pack, by access class
+  find_customer: read       # ... list_customers, stock_check, recent_orders
+  draft_order: draft
+  request_approval: gated   # ... confirm_order, undo_order
+http_tools: [find_customer, find_sku, list_customers, stock_check, recent_orders]
 ```
 
 - **Policy** (`validation_rules`, tiers, approval) is unchanged and still pack data. It runs inside `draft_order` and
@@ -118,12 +111,20 @@ gate: {open_question_min_words: 3, open_question_words: [...]}   # unchanged mea
   tools freely, work out quantities yourself, send the whole order to `draft_order`, speak what the tool says, never confirm
   before the rep's yes, ask a question only when two answers are really possible.
 - **Handlers.** A tool is served only if the pack names it **and** a handler is registered for it
-  (`app/mcp/registry.py`: name -> input model, access class, engine method). `distributor_orders` has all of them.
+  (`app/mcp/registry.py` lists the handled names; `app.agent.tools.dispatch` is the handler and calls the engine). `distributor_orders` has all of them.
   `delivery_cod` has contract declarations but no handlers yet (X1, stretch): the server lists nothing for it until they are
   written, which fails loudly instead of half working. Adding a pack = YAML + contract entries + handlers.
 - **Ops pack (`ops_agent_text`).** `list_pending_approvals`, `get_order`, `credit_exposure` are READ. `approve` and `reject`
   are owner actions through the existing `/api/approvals/{id}/resolve` with `X-Owner-Token`; they are **not** MCP tools, so
   the S6 agent cannot change anything (PRD S6 "done when" holds by construction).
+
+### Server API (built in step 2)
+- `build_server(engine, pack, gate=..., evidence=...)` is the session host's server (reads, `draft_order`, gated writes).
+  The gate returns `ALLOW` or a refusal; anything else, or an exception, refuses. The host's gate (step 3) must itself check
+  `is_affirmative` on the rep's turn after the shown read-back, because the engine only requires some later rep turn.
+- `build_read_server(engine, pack)` serves `pack.http_tools` only and takes no gate or evidence. Give it its own engine.
+- Access classes are fixed in `app/mcp/registry.py` (`REQUIRED_ACCESS`); a pack cannot re-tag a write tool as a read tool.
+- Writing calls run one at a time; reads run in parallel. Gate refusals and unserved names leave trace events.
 
 ## 6. Flows around it (what stays the same)
 
@@ -132,7 +133,7 @@ gate: {open_question_min_words: 3, open_question_words: [...]}   # unchanged mea
   speaks the engine's approved read-back (the approval is bound to that draft version) -> rep says yes -> `confirm_order`.
   The model does not call `draft_order` again in between; if it does, the draft version changes and the approval is
   superseded (existing rule). No change to approvals, expiry or WhatsApp.
-- **Trace.** Engine events as today, plus one `mcp` span per call (`tool`, `access`, `ms`). `/trace`, conversation logging
+- **Trace.** Engine events as today. The engine already traces each tool call with its name and latency, so no separate MCP span is added. `/trace`, conversation logging
   (D-81) and `/erp` are unchanged. `draft.update` is built from the `draft_order` result (same draft object as
   `contracts/ws_protocol.md`; `confidence` per line becomes optional).
 - **Claim guard, junk gate, barge-in, audio pump, WhatsApp, Firestore rules, deploy shape (one instance, in-process
