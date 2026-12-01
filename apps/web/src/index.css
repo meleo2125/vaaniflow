@@ -195,3 +195,12 @@ tr[data-flash="true"] { animation: flash 2.2s ease-out; }
 .actor[data-actor="rule"] { background: #e6eefb; color: #264f8c; }
 .trace-row[data-status="gate"], .trace-row[data-kind="human_gate"] { background: #fff0cb; }
 .trace-row[data-status="error"], .trace-row[data-claim="true"] { background: #fce8e4; }
+
+/* Rep: voice */
+.rep-form button.rep-typed { background: #fff; color: var(--accent); }
+.rep-option { display: flex; align-items: center; gap: .5rem; margin-top: .75rem; font-weight: 400; }
+.rep-hint { margin: .5rem 0 0; color: var(--muted); font-size: .9rem; }
+.voice-status { margin: 0 0 .75rem; padding: .6rem .8rem; border-radius: .6rem; background: #eef2f1; font-weight: 650; }
+.voice-status[data-hearing="true"] { background: #dff2e8; color: #18563e; }
+.rep-talk { width: 100%; padding: 1.1rem; border: 2px solid var(--accent); border-radius: .75rem; background: #fff; color: var(--accent); font: inherit; font-weight: 700; touch-action: none; user-select: none; }
+.rep-talk[aria-pressed="true"] { background: var(--accent); color: #fff; }
