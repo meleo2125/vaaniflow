@@ -45,6 +45,15 @@ class QueryInput(ToolInput):
     query: str
 
 
+LIST_PAGE_DEFAULT = 5
+LIST_PAGE_MAX = 10
+
+
+class ListCustomersInput(ToolInput):
+    limit: Annotated[int, Field(ge=1, le=LIST_PAGE_MAX)] = LIST_PAGE_DEFAULT
+    offset: NonNegativeInt = 0
+
+
 class CustomerInput(ToolInput):
     customer_id: str
 
@@ -64,6 +73,10 @@ class DraftLineInput(ToolInput):
 
 class UpsertDraftInput(CustomerInput):
     lines: Annotated[list[DraftLineInput], Field(min_length=1)]
+
+
+class DraftOrderInput(UpsertDraftInput):
+    """The whole order: an existing retailer id and existing product ids with whole quantities."""
 
 
 class EditDraftLineInput(ToolInput):
@@ -259,6 +272,8 @@ class RetailerRow(ToolModel):
 
 class ListCustomersData(ToolData):
     customers: list[RetailerRow]
+    total: int
+    has_more: bool
 
 
 class StockRow(ToolModel):
@@ -326,6 +341,21 @@ class UpdateOrderData(ToolData):
     speak: str | None = Field(default=None, exclude_if=_is_none)
 
 
+class DraftOrderData(ToolData):
+    draft_id: str
+    version: int
+    state: DraftState
+    customer: SlateCustomer
+    lines: list[OrderLine]
+    total: int
+    credit: DraftCredit | None = Field(default=None, exclude_if=_is_none)
+    issues: list[ValidationIssue]
+    requires_approval: bool
+    blocked: bool
+    speak: str | None = Field(default=None, exclude_if=_is_none)
+    notes: list[str] | None = Field(default=None, exclude_if=_is_none)
+
+
 class RequestApprovalData(ToolData):
     approval_id: str
     status: ApprovalStatus
@@ -378,9 +408,10 @@ type ToolResult[DataT: ToolData] = Annotated[
 TOOL_MODELS: dict[str, tuple[type[ToolInput], object]] = {
     "find_customer": (QueryInput, ToolResult[FindCustomerData]),
     "find_sku": (QueryInput, ToolResult[FindSkuData]),
-    "list_customers": (ToolInput, ToolResult[ListCustomersData]),
+    "list_customers": (ListCustomersInput, ToolResult[ListCustomersData]),
     "stock_check": (QueryInput, ToolResult[StockCheckData]),
     "recent_orders": (QueryInput, ToolResult[RecentOrdersData]),
+    "draft_order": (DraftOrderInput, ToolResult[DraftOrderData]),
     "upsert_draft": (UpsertDraftInput, ToolResult[DraftData]),
     "edit_draft_line": (EditDraftLineInput, ToolResult[DraftData]),
     "update_order": (UpdateOrderInput, ToolResult[UpdateOrderData]),

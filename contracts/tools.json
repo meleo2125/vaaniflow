@@ -36,9 +36,15 @@
         },
         {
           "name": "list_customers",
-          "description": "Read only. List the retailers in the system (id, name, whether on today's route, account status). Use it when the rep asks which retailers or customers exist. It never lists money figures.",
-          "parameters": {"type": "object", "properties": {}},
-          "returns": {"data": {"customers": [{"customer_id": "C-001", "name": "Sharma General Store", "on_route_today": true, "status": "active"}]}}
+          "description": "Read only. List the retailers in the system, one short page at a time (id, name, whether on today's route, account status), today's route first. Default 5, at most 10 per call; the result gives the total and whether more exist. Say the names, not the whole list, and fetch the next page only if the rep asks for more. Use it when the rep asks which retailers or customers exist. It never lists money figures.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "limit": {"type": "integer", "minimum": 1, "maximum": 10, "description": "How many retailers (default 5)."},
+              "offset": {"type": "integer", "minimum": 0, "description": "How many to skip, for the next page (default 0)."}
+            }
+          },
+          "returns": {"data": {"customers": [{"customer_id": "C-001", "name": "Sharma General Store", "on_route_today": true, "status": "active"}], "total": 8, "has_more": true}}
         },
         {
           "name": "stock_check",
@@ -87,6 +93,30 @@
             "required": ["customer_id", "lines"]
           },
           "returns": {"data": {"draft_id": "DR-0001", "version": 1, "state": "collecting", "lines": [], "total": 12900}}
+        },
+        {
+          "name": "draft_order",
+          "description": "Send the WHOLE order in one call: the retailer's id and every line (product id and whole quantity in the product's own unit), taken from find_customer, find_sku or the catalog. It checks stock, price, credit, duplicates and unusual quantities, and when the order is clean it returns `speak`, the read-back. Speak `speak` exactly, then ask 'Confirm karun?'. Work out quantities yourself (25 kg of 5 kg bags is 5 bags). To change anything, send the whole order again with the change. The words the transcript heard never block it; they only add `notes`. A quantity far from the retailer's usual is asked about first. It writes nothing outside this session's draft.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "customer_id": {"type": "string"},
+              "lines": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "sku_id": {"type": "string"},
+                    "qty": {"type": "integer", "minimum": 1}
+                  },
+                  "required": ["sku_id", "qty"]
+                },
+                "minItems": 1
+              }
+            },
+            "required": ["customer_id", "lines"]
+          },
+          "returns": {"data": {"draft_id": "DR-0001", "version": 1, "state": "readback_pending", "customer": {"customer_id": "C-001", "name": "Sharma General Store"}, "lines": [{"sku_id": "SKU-ATTA-10", "name": "Atta 10 kg bag", "qty": 5, "unit": "bag", "price": 420, "line_total": 2100}], "total": 2100, "issues": [], "requires_approval": false, "blocked": false, "speak": "Sharma General Store: 5 bag Atta 10 kg bag, total Rs 2,100.", "notes": []}}
         },
         {
           "name": "edit_draft_line",

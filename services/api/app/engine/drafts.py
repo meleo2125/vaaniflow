@@ -14,7 +14,7 @@ from typing import Concatenate
 from firebase_admin.firestore import Client
 from pydantic import ValidationError
 
-from app.agent.evidence import is_consent
+from app.agent.evidence import is_affirmative, is_consent
 from app.connectors.firestore import ErpConnector, Record
 from app.engine import approvals
 from app.engine.catalog import Customer, Sku
@@ -24,7 +24,7 @@ from app.engine.confidence import SpeechEvidence
 from app.engine.disambiguation import Candidate, ResolutionContext, resolve_entity
 from app.engine.matching import spoken_alias
 from app.engine.policy import OrderPolicy
-from app.engine.slate import WINDOW, Slate, SlateMerge
+from app.engine.slate import WINDOW, Slate, SlateMerge, spoken_numbers
 from app.engine.trace import TraceSink, best_effort, emit
 from app.engine.undo import ALREADY_DISPATCHED, commit_undo
 from app.engine.validate import OrderValidationData, evaluate_draft
@@ -36,10 +36,12 @@ from app.tool_models import (
     ConfirmOrderInput,
     CustomerMatch,
     DraftData,
+    DraftOrderData,
     EditDraftLineInput,
     FindCustomerData,
     FindSkuData,
     ListCustomersData,
+    ListCustomersInput,
     OpenToolData,
     OrderLine,
     OrderRow,
@@ -200,6 +202,9 @@ class OrderEngine:
         self.slate_draft = False
         self.last_user_turn: tuple[datetime, str] | None = None
         self.claims = ClaimLedger()
+        # The exact order whose unusual quantity the rep was asked to confirm, and the rep turn
+        # it was asked on (draft_order): (customer_id, ((sku_id, qty), ...), turn).
+        self.anomaly_asked: tuple[str, tuple[tuple[str, int], ...], int] | None = None
 
     def check_claim(self, text: str, turn_id: str | None) -> Claim | None:
         """Flag the first completion claim in the agent's words that no tool result supports."""
@@ -305,13 +310,10 @@ class OrderEngine:
             ),
         )
 
-    @_traced
-    def upsert_draft(
-        self,
-        proposal: dict[str, object],
-        *,
-        evidence: SpeechEvidence = NO_SPEECH,
-    ) -> ToolResult[DraftData]:
+    def _build_draft(
+        self, proposal: dict[str, object], evidence: SpeechEvidence, version: int
+    ) -> Draft | ToolFailure:
+        """Check an order's ids and quantities against the ERP and price it at master prices."""
         try:
             args = UpsertDraftInput.model_validate(proposal)
         except ValidationError:
@@ -351,16 +353,168 @@ class OrderEngine:
             if row is None:
                 return _failure("NOT_FOUND", "A draft product could not be found.")
             lines.append(Sku.model_validate(row).order_line(line.sku_id, line.qty))
-        self.draft = Draft(
+        return Draft(
             id=self.draft_id,
-            version=1 if self.draft is None else self.draft.version + 1,
+            version=version,
             customer_id=args.customer_id,
             lines=lines,
             customer_evidence=evidence,
             sku_evidence=dict.fromkeys(ids, evidence),
             qty_evidence=dict.fromkeys(ids, evidence),
         )
-        return self._draft_result(self.draft)
+
+    @_traced
+    def upsert_draft(
+        self,
+        proposal: dict[str, object],
+        *,
+        evidence: SpeechEvidence = NO_SPEECH,
+    ) -> ToolResult[DraftData]:
+        built = self._build_draft(
+            proposal, evidence, 1 if self.draft is None else self.draft.version + 1
+        )
+        if isinstance(built, ToolFailure):
+            return built
+        self.draft = built
+        return self._draft_result(built)
+
+    @_traced
+    def draft_order(
+        self,
+        proposal: dict[str, object],
+        *,
+        evidence: SpeechEvidence = NO_SPEECH,
+    ) -> ToolResult[DraftOrderData]:
+        """The whole order in one call: check it, price it and, when it is clean, read it back.
+
+        Ids come from the ERP, so what the transcript heard is a note and never a veto. The
+        order still commits only after the read-back, a later rep turn and, for T2, approval.
+        """
+        current = self.draft
+        version = max(current.version if current else 0, self.last_version) + 1
+        built = self._build_draft(proposal, evidence, version)
+        if isinstance(built, ToolFailure):
+            return built
+        if self.replaces and built.customer_id != self.amending_customer:
+            self.replaces = self.amending_customer = None  # a different retailer is a new order
+        unchanged = (
+            current is not None
+            and current.customer_id == built.customer_id
+            and [(ln.sku_id, ln.qty) for ln in current.lines]
+            == [(ln.sku_id, ln.qty) for ln in built.lines]
+        )
+        signature = (
+            built.customer_id,
+            tuple(sorted((line.sku_id, line.qty) for line in built.lines)),
+        )
+        repeated = self._quantity_confirmed(built, signature)
+        if unchanged:
+            assert current is not None
+            self.draft = replace(current, repeated_anomalies=current.repeated_anomalies | repeated)
+        else:
+            self._supersede_approval()
+            self.slate_draft = True
+            # An undo of this order restores the retailer, so the next order can amend it.
+            self.slate.customer_id = built.customer_id
+            self.draft = replace(built, repeated_anomalies=repeated)
+        checked = self.validate_draft(evidence=evidence, advisory=True)
+        if not checked.ok:
+            return checked
+        draft = self.draft
+        assert draft is not None and draft.validation is not None
+        validation = draft.validation
+        if validation.low_confidence_slots and (
+            self.anomaly_asked is None or self.anomaly_asked[:2] != signature
+        ):
+            self.anomaly_asked = (*signature, self.user_turns)
+        approved = validation.requires_approval and self._approved(draft)
+        clean = not validation.blocked and (not validation.requires_approval or approved)
+        if not clean and draft.readback_version is not None:
+            # Blocked, or now needs an approval it has not got: the earlier read-back is void.
+            self.draft = draft = replace(draft, readback_version=None, readback_at=None)
+        self.approval_offer = None
+        if (
+            validation.requires_approval
+            and not validation.blocked
+            and not validation.low_confidence_slots
+            and draft.approval_id is None
+        ):
+            self.approval_offer = (draft.id, draft.version, self.user_turns)
+        notes = self._transcript_notes(draft, validation.unheard) if evidence.transcript else []
+        speak = None
+        if clean and not validation.low_confidence_slots:
+            if draft.readback_version == draft.version:
+                speak = self._readback_text(draft)
+            else:
+                readback = self.readback()
+                speak = readback.data.speak if readback.ok else None
+                draft = self.draft or draft
+        customer = self.erp.get_customer(draft.customer_id)
+        assert customer is not None
+        return ToolSuccess[DraftOrderData](
+            ok=True,
+            code="OK",
+            message="Order checked.",
+            data=DraftOrderData(
+                draft_id=draft.id,
+                version=draft.version,
+                state="readback_pending" if speak else "validated",
+                customer=SlateCustomer(
+                    customer_id=draft.customer_id, name=Customer.model_validate(customer).name
+                ),
+                lines=draft.lines,
+                total=draft.total,
+                credit=validation.credit,
+                issues=validation.issues,
+                requires_approval=validation.requires_approval,
+                blocked=validation.blocked,
+                speak=speak,
+                notes=notes or None,
+                next=(
+                    "Speak the speak field exactly, ask 'Confirm karun?' and wait for the rep."
+                    if speak
+                    else validation.next
+                ),
+            ),
+        )
+
+    def _quantity_confirmed(
+        self, draft: Draft, signature: tuple[str, tuple[tuple[str, int], ...]]
+    ) -> frozenset[str]:
+        """Lines whose unusual quantity the rep has confirmed: this exact order, resent after a
+        later rep turn that says yes or says the quantity again. Noise or a no does not count."""
+        asked = self.anomaly_asked
+        if asked is None or asked[:2] != signature or self.user_turns <= asked[2]:
+            return frozenset()
+        said = self.last_user_turn[1] if self.last_user_turn else ""
+        numbers = spoken_numbers(said, self.pack)
+        if not (is_affirmative(said) or is_consent(said)):
+            return frozenset(line.sku_id for line in draft.lines if line.qty in numbers)
+        return frozenset(line.sku_id for line in draft.lines)
+
+    def _transcript_notes(self, draft: Draft, slots: list) -> list[str]:
+        """Say which words the transcript did not back; the trace keeps it for the metrics."""
+        names = {line.sku_id: line.name for line in draft.lines}
+        customer = self.erp.get_customer(draft.customer_id)
+        retailer = str(customer["name"]) if customer else "the retailer"
+        prefix = "The transcript did not clearly contain"
+        notes = [
+            f"{prefix} {retailer}."
+            if slot.slot == "customer"
+            else f"{prefix} {names.get(slot.sku_id, 'a product')}."
+            for slot in slots
+        ]
+        if notes:
+            self.emit_trace(
+                self.session_id,
+                "policy",
+                "rule",
+                "transcript_mismatch",
+                "warn",
+                0,
+                {"slots": [slot.model_dump(mode="json") for slot in slots]},
+            )
+        return notes
 
     @_traced
     def edit_draft_line(
@@ -412,7 +566,7 @@ class OrderEngine:
 
     @_traced
     def validate_draft(
-        self, *, evidence: SpeechEvidence | None = None
+        self, *, evidence: SpeechEvidence | None = None, advisory: bool = False
     ) -> ToolResult[OrderValidationData]:
         draft = self.draft
         if draft is None or not draft.lines:
@@ -426,6 +580,7 @@ class OrderEngine:
             self.clock(),
             self.route,
             evidence,
+            advisory=advisory,
         )
         if self.draft is not draft:
             return _failure("INVALID_STATE", "The draft changed during validation. Validate again.")
@@ -679,8 +834,22 @@ class OrderEngine:
         return self.erp.list_customers(), self.erp.list_skus()
 
     @_traced
-    def list_customers(self) -> ToolResult[ListCustomersData]:
-        """Read only: who the retailers are. No credit or balance figures."""
+    def list_customers(
+        self, proposal: dict[str, object] | None = None
+    ) -> ToolResult[ListCustomersData]:
+        """Read only: one short page of retailers, today's route first. No money figures."""
+        try:
+            page = ListCustomersInput.model_validate(proposal or {})
+        except ValidationError:
+            return _failure(
+                "INVALID_STATE",
+                "Use a limit from 1 to 10 and an offset of 0 or more.",
+            )
+        records = sorted(
+            self.erp.list_customers(),
+            key=lambda record: (record.get("route") != self.route, str(record["name"])),
+        )
+        end = page.offset + page.limit
         rows = [
             RetailerRow(
                 customer_id=str(record["customer_id"]),
@@ -688,13 +857,22 @@ class OrderEngine:
                 on_route_today=record.get("route") == self.route,
                 status=str(record.get("status", "active")),
             )
-            for record in self.erp.list_customers()
+            for record in records[page.offset : end]
         ]
+        more = end < len(records)
+        data = ListCustomersData(customers=rows, total=len(records), has_more=more)
+        if more:
+            data = data.model_copy(
+                update={
+                    "next": f"{len(records) - end} more. Call list_customers with offset {end} "
+                    "only if the rep asks for more."
+                }
+            )
         return ToolSuccess[ListCustomersData](
             ok=True,
             code="OK",
-            message=f"{len(rows)} retailers.",
-            data=ListCustomersData(customers=rows),
+            message=f"{len(rows)} of {len(records)} retailers.",
+            data=data,
         )
 
     @_traced
@@ -1034,6 +1212,7 @@ class OrderEngine:
         if code == "OK":
             # The next order starts on a clean slate. An undo of this order restores it.
             self.committed_slate = (data.order_id, self.slate)
+            self.anomaly_asked = None
             self.slate = Slate()
             self.replaces = None
             if self.slate_draft:
@@ -1077,6 +1256,7 @@ class OrderEngine:
                 "INTERNAL_ERROR": "The reversal could not be verified.",
             }
             return _failure(code, messages[code])
+        self.anomaly_asked = None
         idle = not (self.slate.customer_id or self.slate.customer_options or self.slate.lines)
         if idle and self.committed_slate and self.committed_slate[0] == data.order_id:
             self.slate = self.committed_slate[1]

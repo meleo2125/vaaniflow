@@ -43,8 +43,8 @@ def dispatch(
         if isinstance(query, str):
             lookup = engine.find_customer if name == "find_customer" else engine.find_sku
             return lookup(query).model_dump(mode="json")
-    elif name == "list_customers" and not args:
-        return engine.list_customers().model_dump(mode="json")
+    elif name == "list_customers":
+        return engine.list_customers(dict(args)).model_dump(mode="json")
     elif name in ("stock_check", "recent_orders") and args.keys() == {"query"}:
         query = args["query"]
         if isinstance(query, str):
