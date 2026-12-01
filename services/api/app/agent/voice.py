@@ -5,6 +5,7 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass, field, replace
+from functools import partial
 from math import isfinite
 from time import monotonic, time_ns
 from uuid import uuid4
@@ -20,7 +21,7 @@ from app.agent.evidence import (
     pending_quantity,
 )
 from app.agent.live import LiveSession
-from app.agent.tools import dispatch, turn_evidence
+from app.agent.tools import READ_ONLY_TOOLS, dispatch, dispatch_batch, turn_evidence
 from app.connectors.firestore import Record
 from app.engine.confidence import SpeechEvidence
 from app.engine.drafts import OrderEngine
@@ -372,74 +373,105 @@ class VoiceSession:
         self.turn.clarification = question
         await self.emit("transcript.agent", text=question, final=True)
 
+    async def _gate(self, call: types.FunctionCall) -> tuple[types.FunctionCall, dict | None]:
+        """Return a failure result when a guard blocks the call, else the call to dispatch."""
+        if self.turn.rejected:
+            return call, _tool_failure("INVALID_STATE", REASK, f"Say '{REASK}' and nothing else")
+        if self.turn.clarification and call.name != "find_customer":
+            return call, _tool_failure(
+                "INVALID_STATE",
+                self.turn.clarification,
+                f"Say '{self.turn.clarification}' and wait for a new reply.",
+            )
+        if self.turn.evidence and _has_unverified_quantity(call, self.turn.evidence):
+            await self._clarify(QUANTITY_REASK)
+            return call, _tool_failure(
+                "INVALID_STATE",
+                "The rep's transcript does not corroborate the quantity and selling unit.",
+                f"Say '{QUANTITY_REASK}' and wait for a new reply.",
+            )
+        if (
+            call.name == "edit_draft_line"
+            and self.engine.draft is None
+            and self.awaiting_quantity
+            and self.turn.evidence is not None
+            and self.turn.evidence.quantity_for(self.awaiting_quantity.sku_id) is not None
+        ):
+            return call, _tool_failure(
+                "INVALID_STATE",
+                "The rep just supplied the quantity for the first line.",
+                "Use upsert_draft with the previously identified retailer and product "
+                "and the quantity from the rep's latest reply.",
+            )
+        if call.name == "confirm_order" and not self.turn.confirmed:
+            return call, _tool_failure(
+                "NO_USER_CONFIRMATION",
+                "Read back the current draft and wait for confirmation.",
+                "Call readback first, speak it, and wait for a new direct yes.",
+            )
+        query = (call.args or {}).get("query")
+        if call.name == "find_sku" and isinstance(query, str):
+            call = call.model_copy(
+                update={
+                    "args": {
+                        **call.args,
+                        "query": self.turn.product_reply or normalize_voice_numbers(query),
+                    }
+                }
+            )
+        return call, None
+
+    async def _after(self, call: types.FunctionCall, result: dict) -> None:
+        if not result["ok"]:
+            return
+        if call.name in ("upsert_draft", "edit_draft_line"):
+            self.awaiting_quantity = None
+        data = result["data"]
+        if call.name == "readback":
+            self.turn.readback = (data["draft_id"], data["version"], data["speak"])
+        elif call.name in ("confirm_order", "undo_order"):
+            await self.emit("order.update", order_id=data["order_id"], status=data["status"])
+
     async def _tools(self) -> None:
         if not self.turn.rejected and self.turn.evidence is None:
             return
         calls, self.turn.pending = self.turn.pending, []
-        responses = []
+        started = monotonic()
+        responses: list[types.FunctionResponse] = []
+        lookups: list[types.FunctionCall] = []
+
+        async def answer(call: types.FunctionCall, result: dict) -> None:
+            await self._after(call, result)
+            responses.append(types.FunctionResponse(id=call.id, name=call.name, response=result))
+
+        async def run_lookups() -> None:
+            # Catalog lookups change no state, so one batch of them can run at once.
+            if not lookups:
+                return
+            async with self.engine_lock:
+                batch = await dispatch_batch(
+                    self.engine, lookups, self.turn.evidence, dispatcher=dispatch
+                )
+            for call, result in zip(lookups, batch, strict=True):
+                await answer(call, result)
+            lookups.clear()
+
         for call in calls:
-            start = monotonic()
-            if self.turn.rejected:
-                result = _tool_failure("INVALID_STATE", REASK, f"Say '{REASK}' and nothing else")
-            elif self.turn.clarification and call.name != "find_customer":
-                result = _tool_failure(
-                    "INVALID_STATE",
-                    self.turn.clarification,
-                    f"Say '{self.turn.clarification}' and wait for a new reply.",
-                )
-            elif self.turn.evidence and _has_unverified_quantity(call, self.turn.evidence):
-                await self._clarify(QUANTITY_REASK)
-                result = _tool_failure(
-                    "INVALID_STATE",
-                    "The rep's transcript does not corroborate the quantity and selling unit.",
-                    f"Say '{QUANTITY_REASK}' and wait for a new reply.",
-                )
-            elif (
-                call.name == "edit_draft_line"
-                and self.engine.draft is None
-                and self.awaiting_quantity
-                and self.turn.evidence is not None
-                and self.turn.evidence.quantity_for(self.awaiting_quantity.sku_id) is not None
-            ):
-                result = _tool_failure(
-                    "INVALID_STATE",
-                    "The rep just supplied the quantity for the first line.",
-                    "Use upsert_draft with the previously identified retailer and product "
-                    "and the quantity from the rep's latest reply.",
-                )
-            elif call.name == "confirm_order" and not self.turn.confirmed:
-                result = _tool_failure(
-                    "NO_USER_CONFIRMATION",
-                    "Read back the current draft and wait for confirmation.",
-                    "Call readback first, speak it, and wait for a new direct yes.",
-                )
+            call, blocked = await self._gate(call)
+            if blocked is not None:
+                await run_lookups()
+                await answer(call, blocked)
+            elif call.name in READ_ONLY_TOOLS:
+                lookups.append(call)
             else:
-                query = (call.args or {}).get("query")
-                if call.name == "find_sku" and isinstance(query, str):
-                    call = call.model_copy(
-                        update={
-                            "args": {
-                                **call.args,
-                                "query": self.turn.product_reply or normalize_voice_numbers(query),
-                            }
-                        }
-                    )
+                await run_lookups()
                 async with self.engine_lock:
                     result = await asyncio.to_thread(
                         dispatch, self.engine, call, self.turn.evidence
                     )
-            self.turn.tool_ms += int((monotonic() - start) * 1000)
-            if result["ok"]:
-                if call.name in ("upsert_draft", "edit_draft_line"):
-                    self.awaiting_quantity = None
-                data = result["data"]
-                if call.name == "readback":
-                    self.turn.readback = (data["draft_id"], data["version"], data["speak"])
-                elif call.name in ("confirm_order", "undo_order"):
-                    await self.emit(
-                        "order.update", order_id=data["order_id"], status=data["status"]
-                    )
-            responses.append(types.FunctionResponse(id=call.id, name=call.name, response=result))
+                await answer(call, result)
+        await run_lookups()
+        self.turn.tool_ms += int((monotonic() - started) * 1000)
         if responses:
             self.turn.answered_tool = True
             await self.live.send_tool_response(function_responses=responses)
@@ -622,7 +654,9 @@ class VoiceSession:
                 case "undo":
                     args = {key: value for key, value in event.items() if key != "type"}
                     async with self.engine_lock:
-                        result = await asyncio.to_thread(self.engine.undo_order, args)
+                        result = await asyncio.to_thread(
+                            partial(self.engine.undo_order, args, own_session_only=True)
+                        )
                     if result.ok:
                         await self.emit(
                             "order.update",

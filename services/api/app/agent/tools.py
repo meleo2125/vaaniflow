@@ -1,7 +1,7 @@
 """Dispatch the enabled Live tools through the order engine."""
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from google.genai import types
 
@@ -91,6 +91,8 @@ async def dispatch_batch(
     engine: OrderEngine,
     calls: Sequence[types.FunctionCall],
     evidence: SpeechEvidence,
+    *,
+    dispatcher: Callable[..., dict[str, object]] = dispatch,
 ) -> list[dict[str, object]]:
     """Run one tool-call batch. Consecutive lookups run concurrently; everything else in order."""
     results: list[dict[str, object]] = []
@@ -100,7 +102,7 @@ async def dispatch_batch(
         if lookups:
             results.extend(
                 await asyncio.gather(
-                    *(asyncio.to_thread(dispatch, engine, call, evidence) for call in lookups)
+                    *(asyncio.to_thread(dispatcher, engine, call, evidence) for call in lookups)
                 )
             )
             lookups.clear()
@@ -110,6 +112,6 @@ async def dispatch_batch(
             lookups.append(call)
             continue
         await flush()
-        results.append(await asyncio.to_thread(dispatch, engine, call, evidence))
+        results.append(await asyncio.to_thread(dispatcher, engine, call, evidence))
     await flush()
     return results

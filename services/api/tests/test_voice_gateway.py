@@ -596,3 +596,44 @@ def test_unbound_count_must_be_single_and_unambiguous(text):
     from tests.test_engine_core import FixtureErp
 
     assert pending_product(text, load_pack("distributor_orders"), FixtureErp().list_skus()) is None
+
+
+@pytest.mark.asyncio
+async def test_client_undo_frame_is_scoped_to_the_session():
+    session, ws, live, engine = setup_voice()
+    engine.undo_order.return_value = SimpleNamespace(ok=False, code="NOT_FOUND", message="No.")
+    ws.receive.side_effect = [
+        {"type": "websocket.receive", "text": '{"type":"undo","order_id":"A-1001"}'},
+        {"type": "websocket.receive", "text": '{"type":"stop"}'},
+    ]
+    await session._receive_client()
+    engine.undo_order.assert_called_once_with({"order_id": "A-1001"}, own_session_only=True)
+    assert any(call.args[0].get("code") == "NOT_FOUND" for call in ws.send_json.await_args_list)
+
+
+@pytest.mark.asyncio
+async def test_a_batch_of_lookups_runs_concurrently_and_answers_in_order(monkeypatch):
+    import time
+
+    session, ws, live, engine = setup_voice()
+
+    def dispatch(engine, call, evidence):
+        time.sleep(0.3)
+        return {"ok": True, "code": "OK", "data": {"name": call.name}}
+
+    monkeypatch.setattr("app.agent.voice.dispatch", dispatch)
+    await session.on_message(transcribed("Sharma ji 5 bag atta"))
+    batch = types.LiveServerMessage(
+        tool_call=types.LiveServerToolCall(
+            function_calls=[
+                types.FunctionCall(id="c", name="find_customer", args={"query": "Sharma ji"}),
+                types.FunctionCall(id="s", name="find_sku", args={"query": "atta"}),
+            ]
+        )
+    )
+    started = time.monotonic()
+    await session.on_message(batch)
+    assert time.monotonic() - started < 0.5
+    responses = live.send_tool_response.await_args.kwargs["function_responses"]
+    assert [response.id for response in responses] == ["c", "s"]
+    assert session.turn.tool_ms < 500
