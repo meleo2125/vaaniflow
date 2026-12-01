@@ -17,6 +17,7 @@ def commit_undo(
     order_id: str | None,
     session_id: str,
     now: datetime,
+    own_session_only: bool = False,
 ) -> tuple[str, UndoOrderData | None]:
     orders = client.collection("orders")
     if order_id is None:
@@ -31,7 +32,9 @@ def commit_undo(
     if not order_id or "/" in order_id or order_id in (".", ".."):
         return "NOT_FOUND", None
 
-    code = _undo(client.transaction(), client, order_id, now)
+    code = _undo(
+        client.transaction(), client, order_id, now, session_id if own_session_only else None
+    )
     if code != "OK":
         return code, None
     stored = orders.document(order_id).get().to_dict()
@@ -41,10 +44,16 @@ def commit_undo(
 
 
 @transactional
-def _undo(transaction: Transaction, client: Client, order_id: str, now: datetime) -> str:
+def _undo(
+    transaction: Transaction,
+    client: Client,
+    order_id: str,
+    now: datetime,
+    only_session: str | None,
+) -> str:
     order = client.collection("orders").document(order_id)
     stored = order.get(transaction=transaction).to_dict()
-    if stored is None:
+    if stored is None or (only_session is not None and stored.get("session_id") != only_session):
         return "NOT_FOUND"
     if "dispatched_at" in stored:
         return ALREADY_DISPATCHED

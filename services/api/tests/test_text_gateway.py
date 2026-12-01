@@ -285,9 +285,8 @@ def test_typed_turns_require_readback_and_real_yes(monkeypatch: pytest.MonkeyPat
         ws.send_json({"type": "stop"})
 
 
-def test_typed_yes_after_a_declined_readback_does_not_commit(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+@pytest.fixture
+def typed_session(monkeypatch: pytest.MonkeyPatch):
     try:
         with socket.create_connection(("127.0.0.1", 8081), timeout=1):
             pass
@@ -295,7 +294,7 @@ def test_typed_yes_after_a_declined_readback_does_not_commit(
         pytest.skip(f"Local Firestore emulator on port 8081 unavailable ({exc.strerror})")
 
     monkeypatch.setenv("FIRESTORE_EMULATOR_HOST", "127.0.0.1:8081")
-    project = f"demo-nahi-{uuid4().hex[:12]}"
+    project = f"demo-typed-{uuid4().hex[:12]}"
     monkeypatch.setenv("GCP_PROJECT_ID", project)
     monkeypatch.setenv("DEMO_TOKEN", "synthetic-test")
     monkeypatch.setenv("LIVE_MODEL", "scripted-live")
@@ -328,13 +327,27 @@ def test_typed_yes_after_a_declined_readback_does_not_commit(
                 if event == {"type": "state", "value": "listening"}:
                     return events
 
-        turn("Sharmaji 5 bag 10 kilo atta")
-        shown = turn("read back")
-        assert any("Confirm karun?" in event.get("text", "") for event in shown)
-        # The rep declines and the model makes no edit. A later bare yes must not
-        # commit the read-back that was just declined.
-        turn("nahi")
-        turn("haan")
-        assert FirestoreConnector(project).get_order("A-1042") is None
-        assert live.responses["confirm_order"][-1]["code"] != "OK"
-        ws.send_json({"type": "stop"})
+        yield ws, live, project, turn
+
+
+def test_typed_yes_after_a_declined_readback_does_not_commit(typed_session) -> None:
+    ws, live, project, turn = typed_session
+    turn("Sharmaji 5 bag 10 kilo atta")
+    shown = turn("read back")
+    assert any("Confirm karun?" in event.get("text", "") for event in shown)
+    # The rep declines and the model makes no edit. A later bare yes must not
+    # commit the read-back that was just declined.
+    turn("nahi")
+    turn("haan")
+    assert FirestoreConnector(project).get_order("A-1042") is None
+    assert live.responses["confirm_order"][-1]["code"] != "OK"
+    ws.send_json({"type": "stop"})
+
+
+def test_client_undo_frame_cannot_reach_another_sessions_order(typed_session) -> None:
+    ws, _, project, _ = typed_session
+    ws.send_json({"type": "undo", "order_id": "A-1001"})
+    event = ws.receive_json()
+    assert event["type"] == "error" and event["code"] == "NOT_FOUND"
+    assert FirestoreConnector(project).get_order("A-1001")["status"] == "confirmed"
+    ws.send_json({"type": "stop"})

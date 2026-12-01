@@ -5,6 +5,7 @@ import json
 import logging
 import os
 from datetime import datetime
+from functools import partial
 from hmac import compare_digest
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
@@ -236,7 +237,9 @@ class TypedSession:
                 return
             if frame.get("type") == "undo":
                 args = {key: value for key, value in frame.items() if key != "type"}
-                result = await asyncio.to_thread(self.engine.undo_order, args)
+                result = await asyncio.to_thread(
+                    partial(self.engine.undo_order, args, own_session_only=True)
+                )
                 if result.ok:
                     await self._order_update(result.data.model_dump(mode="json"))
                 else:

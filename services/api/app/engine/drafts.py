@@ -468,7 +468,9 @@ class OrderEngine:
         )
 
     @_traced
-    def undo_order(self, proposal: dict[str, object]) -> ToolResult[UndoOrderData]:
+    def undo_order(
+        self, proposal: dict[str, object], *, own_session_only: bool = False
+    ) -> ToolResult[UndoOrderData]:
         try:
             args = UndoOrderInput.model_validate(proposal)
         except ValidationError:
@@ -481,6 +483,7 @@ class OrderEngine:
             order_id=args.order_id,
             session_id=self.session_id,
             now=self.clock(),
+            own_session_only=own_session_only,
         )
         if code == ALREADY_DISPATCHED:
             return _failure("UNDO_NOT_ALLOWED", "This order has already been dispatched.")
