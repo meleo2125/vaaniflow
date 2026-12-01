@@ -131,6 +131,15 @@ Not done / unverified
 
 Next, in the agreed order: (1) done: redeploy and cloud golden path, (2) done: claim guard (not yet deployed), (3) done in code: web draft card, `/erp` approve buttons, `/trace` and `/erp` (not yet on Cloud Firestore), (4) voice rehearsal on a phone (needs the redeploy; `/rep` now has the microphone UI).
 
+### MCP tool server (1 Dec 2026, branch `wp-mcp-tool-server`): done and phone-tested locally, not deployed
+
+- Design: `docs/MCP_ARCHITECTURE.md` (owner approved). D-83 direction, D-84 bounded list reads, D-85 `ORDER_TOOL=mcp` gateways as MCP clients, D-86 undo by voice. Default is still `ORDER_TOOL=slate`; Cloud Run (revision 00008) runs none of this.
+- Built: `draft_order` (whole order in, read-back out), paged `list_customers`, the pack `access` / `http_tools` map, `app/mcp/` (server, host, registry), typed and voice gateways as MCP clients, a typed replay (`scripts/mcp_replay.py`, 13/13 on the real model). Three engine-reviewer rounds plus one on undo; all findings fixed with tests. 617 API tests pass with the emulator; ruff clean.
+- Phone test (local uvicorn with `ORDER_TOOL=mcp`, tunnel): orders, read-back, confirm, retailer list, stock, Hindi turns, and two undos worked. Problems found and fixed: "कैंसिल कर दो" was not an undo command; the latest-order pick included undone orders; an unclear turn ("यस") cancelled the offer; a bare yes dead-ended. Traces in the emulator (`demo-no-project`) showed each cause.
+- Start it: `cd services/api; set -a; source ../../.env; set +a; ORDER_TOOL=mcp uv run uvicorn app.main:app --port 8080`.
+- Not done: read-only HTTP `/mcp` endpoint with a bearer token for the ADK Ops agent (step 6); a Cloud Run revision with `ORDER_TOOL=mcp` (needs the owner's yes; a source deploy with no flags keeps env and secrets, `--set-secrets` would drop `OWNER_TOKEN`); the model's own wording of the undo offer is only checked on one phone run.
+- Branch base: it sits on `wp-3-1-voice-gateway` (6 commits), which is not merged to `main`.
+
 ## Resume commands
 ```
 cd /home/mukesh/projects/vaaniflow
