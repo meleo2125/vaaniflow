@@ -203,3 +203,45 @@ def test_a_yes_with_filler_words_does_not_undo(scenario: Scenario) -> None:
     heard(engine, "ha ji bhej do")
     assert not engine.request_undo("ha ji bhej do").ok
     assert scenario.records("orders")[order]["status"] == "confirmed"
+
+
+def test_a_junk_turn_between_the_offer_and_the_yes_does_not_cancel_the_offer(
+    scenario: Scenario,
+) -> None:
+    engine = scenario.engine
+    order = place(scenario, "C-001", 5)
+    heard(engine, "dono cancel kar do")
+    engine.request_undo("dono cancel kar do")
+    engine.record_user_turn("", junk=True)  # the gateway rejected an unclear turn
+    heard(engine, "हां, कर दो")
+    assert engine.request_undo("हां, कर दो").data.order_id == order
+
+
+def test_a_real_turn_between_the_offer_and_the_yes_still_cancels_it(scenario: Scenario) -> None:
+    engine = scenario.engine
+    order = place(scenario, "C-001", 5)
+    heard(engine, "dono cancel kar do")
+    engine.request_undo("dono cancel kar do")
+    heard(engine, "kitna atta bacha hai")
+    heard(engine, "हां, कर दो")
+    assert not engine.request_undo("हां, कर दो").ok
+    assert scenario.records("orders")[order]["status"] == "confirmed"
+
+
+def test_a_bare_yes_with_no_offer_re_offers_instead_of_dead_ending(scenario: Scenario) -> None:
+    engine = scenario.engine
+    order = place(scenario, "C-001", 5)
+    heard(engine, "हां, कर दो")
+    offer = engine.request_undo("हां, कर दो")
+    assert not offer.ok and order in offer.data.next
+    heard(engine, "हां, कर दो")
+    assert engine.request_undo("हां, कर दो").data.order_id == order
+
+
+@pytest.mark.parametrize("word", ["यस", "यस।", "Yes"])
+def test_a_yes_in_devanagari_english_is_a_yes(word: str) -> None:
+    from app.agent.evidence import is_affirmative
+    from app.agent.voice import is_junk
+
+    assert is_affirmative(word)
+    assert not is_junk(word, set(), 20)

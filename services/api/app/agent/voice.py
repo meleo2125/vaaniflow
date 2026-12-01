@@ -36,7 +36,7 @@ COMMANDS = frozenset(
     "haan han haa ha yes readback repeat badlo badal बताइए लिख लिखो ऑर्डर नहीं हाँ हां "
     "वापस बदल आर्डर कन्फर्म ஆம் இல்லை कैंसिल कैंसल अच्छा ठीक theek thik accha achha".split()
 )
-YES_NO = frozenset("haan han haa ha yes no na nahi nahin nhi हाँ हां नहीं ஆம் இல்லை".split())
+YES_NO = frozenset("haan han haa ha yes no na nahi nahin nhi हाँ हां यस नहीं ஆம் இல்லை".split())
 NON_HINGLISH = frozenset("¿¡ñőűãõçè")
 SUPPORTED_INPUT_LANGUAGES = frozenset({"hi", "en", "ta", "und", "mul"})
 
@@ -209,7 +209,7 @@ class VoiceSession:
     async def _reject(self, *, notify: bool = True) -> None:
         self.turn.rejected = True
         self.shown_readback = None
-        self.engine.record_user_turn("")
+        self.engine.record_user_turn("", junk=True)
         if notify:
             await self.emit("transcript.agent", text=REASK, final=True)
             self._trace("speak", "agent", "agent_text", 0, conversation_detail(REASK))

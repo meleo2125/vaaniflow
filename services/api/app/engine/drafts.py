@@ -621,12 +621,17 @@ class OrderEngine:
         if evidence.transcript and not (self.heard and self.heard[-1].turn_id == evidence.turn_id):
             self.heard.append(evidence)
 
-    def record_user_turn(self, final_transcript: str, *, heard: str | None = None) -> None:
+    def record_user_turn(
+        self, final_transcript: str, *, heard: str | None = None, junk: bool = False
+    ) -> None:
         """Record a final input turn from the trusted session, outside model tool calls.
 
         `final_transcript` is what may confirm an order: the gateways pass "" unless the turn is a
         yes to a shown read-back. `heard` is the rep's real words, for the quantity check."""
         self.user_turns += 1
+        if junk and self.undo_offer is not None:
+            # An unclear turn holds no words, so the rep's next real turn still answers the offer.
+            self.undo_offer = (self.undo_offer[0], self.undo_offer[1] + 1)
         self.last_user_turn = (self.clock(), final_transcript.strip())
         self.last_heard = (final_transcript if heard is None else heard).strip()
 
@@ -1269,7 +1274,7 @@ class OrderEngine:
         yes = is_affirmative(said)
         if yes and offer is not None and self.user_turns == offer[1] + 1:
             return self._undo_on_turn({"order_id": offer[0]})
-        if not said or yes or is_consent(said):
+        if not said or is_consent(said) and not yes:
             return _failure(
                 "NO_USER_CONFIRMATION",
                 "The rep has not asked to undo an order.",
