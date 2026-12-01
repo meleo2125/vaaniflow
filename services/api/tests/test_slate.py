@@ -368,3 +368,13 @@ def test_two_lines_with_counts_next_to_their_own_products_read_back(rep: Rep) ->
     )
     assert result.data.low_confidence_slots == []
     assert result.data.speak is not None
+
+
+def test_the_trace_records_what_the_model_asked_for(engine: OrderEngine) -> None:
+    calls: list[tuple] = []
+    engine.emit_trace = lambda *event: calls.append(event)
+    patch = {"customer": {"query": "Sharma ji"}, "items": [item("10 kilo atta", 8, unit="bag")]}
+    Rep(engine).says("Sharma ji ke yahan 8 bag das kilo atta", patch)
+    tool_call = next(c for c in calls if c[1] == "tool_call")
+    assert tool_call[3] == "update_order"
+    assert tool_call[6] == {"args": patch}

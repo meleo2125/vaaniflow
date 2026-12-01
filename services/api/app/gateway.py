@@ -441,7 +441,7 @@ async def rep_socket(ws: WebSocket) -> None:
     except WebSocketDisconnect:
         pass
     except Exception as error:
-        logger.warning("Rep session ended (%s)", type(error).__name__)
+        logger.warning("Rep session ended (%s: %s)", type(error).__name__, str(error)[:200])
         try:
             await _error(ws, "INTERNAL_ERROR", "The rep session disconnected.")
             await ws.close(code=1011)

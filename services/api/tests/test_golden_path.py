@@ -97,7 +97,6 @@ class FakeGateway:
             {"type": "approval.update", "approval_id": "AP-0007", "status": "approved"}
         )
         self.inbox.put_nowait(agent("Approval aa gaya. Total Rs 12,900. Confirm karun?"))
-        self.inbox.put_nowait(LISTENING)
 
 
 def run(gateway: FakeGateway, **kwargs) -> list[dict]:

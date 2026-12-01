@@ -89,7 +89,8 @@ def _traced[**P, R](
     @wraps(tool)
     def run(engine: OrderEngine, /, *args: P.args, **kwargs: P.kwargs) -> R:
         start = monotonic()
-        engine.emit_trace(engine.session_id, "tool_call", "agent", tool.__name__, "ok", 0, {})
+        asked = {"args": args[0]} if args and isinstance(args[0], dict) else {}
+        engine.emit_trace(engine.session_id, "tool_call", "agent", tool.__name__, "ok", 0, asked)
         result = tool(engine, *args, **kwargs)
         assert isinstance(result, (ToolSuccess, ToolFailure))
         engine.emit_trace(

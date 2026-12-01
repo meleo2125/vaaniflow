@@ -45,6 +45,7 @@ class Turn:
         self.text = text
         self.events: list[dict] = []
         self.first_agent_ms: int | None = None
+        self.first_draft_ms: int | None = None
         self.listening_ms: int | None = None
 
     def agent_text(self) -> str:
@@ -66,6 +67,8 @@ async def read_until(
         now = round((perf_counter() - started) * 1000)
         if event["type"] == "transcript.agent" and turn.first_agent_ms is None:
             turn.first_agent_ms = now
+        if event["type"] == "draft.update" and turn.first_draft_ms is None:
+            turn.first_draft_ms = now
         if event["type"] == "error":
             raise RuntimeError(f"{event.get('code')}: {event.get('message')}")
         if stop(event):
@@ -77,11 +80,19 @@ def listening(event: dict) -> bool:
     return event == {"type": "state", "value": "listening"}
 
 
+VERBOSE = False
+
+
 async def say(ws: Any, text: str, timeout: float) -> Turn:
     turn = Turn(text)
     started = perf_counter()
     await ws.send(json.dumps({"type": "text", "text": text}))
-    await read_until(ws, turn, started, listening, timeout)
+    try:
+        await read_until(ws, turn, started, listening, timeout)
+    finally:
+        if VERBOSE:
+            for event in turn.events:
+                print(json.dumps({"turn": text[:30], **event})[:600], file=sys.stderr)
     return turn
 
 
@@ -194,7 +205,6 @@ async def run(
         checks.append(
             check("readback_after_approval_ms", spoke <= APPROVAL_SPEAKS_WITHIN_MS, spoke)
         )
-        await read_until(ws, after, waited, listening, timeout)
 
         fourth = await say(ws, LINES[3], timeout)
         turns.append(fourth)
@@ -227,7 +237,12 @@ async def run(
             "turn_latency_ms",
             True,
             [
-                {"line": t.text, "first_agent": t.first_agent_ms, "listening": t.listening_ms}
+                {
+                    "line": t.text,
+                    "first_draft": t.first_draft_ms,
+                    "first_agent": t.first_agent_ms,
+                    "listening": t.listening_ms,
+                }
                 for t in turns
             ],
         )
@@ -266,8 +281,11 @@ async def main() -> int:
     parser.add_argument("url")
     parser.add_argument("--owner", choices=["whatsapp", "erp"], default="whatsapp")
     parser.add_argument("--reset", action="store_true")
+    parser.add_argument("--verbose", action="store_true", help="print every event, per turn")
     parser.add_argument("--project", help="read stock and outstanding from this Firestore project")
     args = parser.parse_args()
+    global VERBOSE
+    VERBOSE = args.verbose
     token = os.getenv("DEMO_TOKEN")
     owner_token = os.getenv("OWNER_TOKEN")
     if not token or (args.owner == "erp" and not owner_token):
@@ -290,7 +308,7 @@ async def main() -> int:
             if args.owner == "erp":
                 reply = await http.post(
                     f"{base}/api/approvals/{approval_id}/resolve",
-                    headers=headers,
+                    headers={"X-Owner-Token": owner_token or ""},
                     json={"decision": "approve", "by": "O-01"},
                 )
                 print(json.dumps({"resolve": reply.status_code}))
