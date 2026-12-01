@@ -332,3 +332,11 @@ def test_a_failing_trace_write_cannot_fail_a_booked_order(scenario: Scenario) ->
     result = engine.confirm_order({"rep_confirmed": True})
     assert result.ok and result.code == "OK" and result.data.order_id == "A-1042"
     assert scenario.records("orders")["A-1042"]["status"] == "confirmed"
+
+
+def test_a_confirmed_order_tells_the_model_how_to_undo_it(scenario: Scenario) -> None:
+    scenario.draft()
+    scenario.confirmable()
+    result = scenario.engine.confirm_order({"rep_confirmed": True})
+    assert result.ok and result.data.next is not None
+    assert "undo_order" in result.data.next and "A-1042" not in result.data.next

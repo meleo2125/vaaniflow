@@ -191,3 +191,24 @@ def test_unrelated_order_after_an_undo_does_not_inherit_the_old_lines(session) -
     assert order is not None and "replaces" not in order and order["customer_id"] == "C-004"
     assert "replaced_by" not in FirestoreConnector(project).get_order("A-1042")
     ws.send_json({"type": "stop"})
+
+
+def test_a_spoken_undo_after_a_commit_does_not_depend_on_the_model(session) -> None:
+    ws, live, project, turn = session
+    turn(FIRST)
+    turn("haan")
+    assert FirestoreConnector(project).get_sku(ATTA)["stock"] == 195
+    undone = turn("wapas karo")  # the scripted model has no reply and calls no tool
+    assert {"type": "order.update", "order_id": "A-1042", "status": "undone"} in undone
+    erp = FirestoreConnector(project)
+    assert erp.get_order("A-1042")["status"] == "undone" and erp.get_sku(ATTA)["stock"] == 200
+    ws.send_json({"type": "stop"})
+
+
+def test_cancel_with_no_confirmed_order_is_left_to_the_model(session) -> None:
+    ws, live, project, turn = session
+    turn(FIRST)
+    events = turn("cancel karo")
+    assert not any(event["type"] == "order.update" for event in events)
+    assert FirestoreConnector(project).get_order("A-1042") is None
+    ws.send_json({"type": "stop"})

@@ -64,7 +64,15 @@ def commit_order(
             total=stored["total"],
             next="Report the current order status and do not claim a new order.",
         )
-    return code, ConfirmOrderData(order_id=order_id, status=current, total=stored["total"])
+    return code, ConfirmOrderData(
+        order_id=order_id,
+        status=current,
+        total=stored["total"],
+        next=(
+            "If the rep says wapas karo, undo or cancel, call undo_order with no arguments. "
+            "Never say an order is cancelled unless undo_order returned ok."
+        ),
+    )
 
 
 def _confirmation_gate(

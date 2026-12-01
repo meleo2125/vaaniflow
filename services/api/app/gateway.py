@@ -16,7 +16,7 @@ from google.genai import types
 
 from app.agent.approval_bridge import ApprovalBridge, owner_sender
 from app.agent.events import approval_event, draft_event
-from app.agent.evidence import is_affirmative
+from app.agent.evidence import is_affirmative, is_undo_request
 from app.agent.live import LiveSession, open_live, order_tool, receive_typed_turn
 from app.agent.prompt import build_prompt, catalog_block
 from app.agent.tools import dispatch_batch, turn_evidence
@@ -142,6 +142,19 @@ class TypedSession:
             )
             await self.ws.send_json({"type": "state", "value": "listening"})
             return
+
+        if is_undo_request(text):
+            # A spoken undo of this session's order does not depend on the model calling the tool.
+            undone = await asyncio.to_thread(
+                partial(self.engine.undo_order, {}, own_session_only=True)
+            )
+            if undone.ok or undone.code != "NOT_FOUND":
+                await self._agent_text(
+                    await self._order_reply("undo_order", undone.model_dump(mode="json"))
+                )
+                await self.ws.send_json({"type": "state", "value": "listening"})
+                return
+            # Nothing was confirmed here: "cancel karo" may mean the draft, so the model handles it.
 
         evidence = await asyncio.to_thread(turn_evidence, self.engine, text, uuid4().hex)
         await self.live.send_client_content(
