@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.api import router as api_router
 from app.connectors.whatsapp import router as whatsapp_router
 from app.gateway import router as gateway_router
 
@@ -24,6 +25,7 @@ def mount_web(api: FastAPI, dist: Path) -> None:
 
 
 app = FastAPI(title="VaaniFlow API")
+app.include_router(api_router)
 app.include_router(whatsapp_router)
 app.include_router(gateway_router)
 

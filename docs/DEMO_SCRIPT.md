@@ -1,7 +1,7 @@
 # DEMO SCRIPT
 
 Two outputs: (A) a 1-2 minute video for the submission (hard limit 2:00, target 1:50), (B) a longer live walkthrough for Demo Day if shortlisted (7 minutes + 3 Q&A, section 4).
-Numbers are from `docs/SEED_DATA.md`. Reset data before every take: `POST /api/seed/reset`. Send "hi" from the owner's phone to the WhatsApp test number first (24h window).
+Numbers are from `docs/SEED_DATA.md`. Reset data before every take: `POST /api/seed/reset` (needs `ALLOW_SEED_RESET=true` on the server and the demo token; section 7). Send "hi" from the owner's phone to the WhatsApp test number first (24h window).
 Run the final demo on Google Cloud. Show the deployed HTTPS URL and the owner's real WhatsApp Approve tap in the recording and live walkthrough (D-56).
 
 ## 1. Setup for recording
@@ -14,8 +14,8 @@ Run the final demo on Google Cloud. Show the deployed HTTPS URL and the owner's 
 | Time | On screen | Voice (narration or speech) |
 |---|---|---|
 | 0:00-0:08 | Title card: "VaaniFlow: say it, and it's done." Team name | Narration: "Field reps still scribble orders. We let them just say it." |
-| 0:08-0:22 | Show the deployed Google Cloud URL in the browser, then tap start on `/rep`. Transcript appears, draft card fills (Sharma General Store, 20 bag atta, 10 case Parle-G) | Ravi: "Sharma ji ke yahan 20 bag atta aur 10 case Parle-G likh do." Agent reads back. |
-| 0:22-0:32 | Ravi interrupts the read-back. Audio stops. Draft updates to 25 bag | Ravi: "Nahi, atta 25 bag." Agent: "Theek hai, 25 bag atta." |
+| 0:08-0:22 | Show the deployed Google Cloud URL in the browser, then tap start on `/rep`. Transcript appears, draft card fills (Sharma General Store, 8 bag atta, 10 case Parle-G, total 5,760) | Ravi: "Sharma ji ke yahan 8 bag das kilo atta aur 10 case Parle-G likh do." Agent reads back. |
+| 0:22-0:32 | Ravi interrupts the read-back. Audio stops. Draft updates to 25 bag (total 12,900) | Ravi: "Nahi, atta 25 bag." The agent then says the credit limit is exceeded and offers to ask the owner (next row). |
 | 0:32-0:48 | `/trace` lights up: tool calls in parallel, policy event: credit 46,500 vs limit 40,000, tier T2 | Narration: "The model proposes. Our engine checks stock, price, credit, duplicates. Credit limit breached." Agent: "Credit limit paar ho raha hai. Anand sir se approval maangu?" Ravi: "Haan." |
 | 0:48-1:05 | Owner's phone: WhatsApp message with Approve/Reject. Tap Approve. `/trace` shows human_gate | Narration: "A human stays in the loop where it matters, on WhatsApp." |
 | 1:05-1:20 | Agent speaks on its own: "Approval aa gaya. Sharma General Store, 25 bag atta, 10 case Parle-G, total 12,900. Confirm karun?" Ravi: "Haan." | Narration: "No order is committed without a read-back and a yes." |
@@ -27,11 +27,12 @@ Run the final demo on Google Cloud. Show the deployed HTTPS URL and the owner's 
 Cut order if over time: drop pack switcher, then undo, then retailer WhatsApp.
 
 ## 3. Exact lines for Ravi (practice these, keep them natural)
-1. "Sharma ji ke yahan 20 bag atta aur 10 case Parle-G likh do."
+1. "Sharma ji ke yahan 8 bag das kilo atta aur 10 case Parle-G likh do."
 2. (interrupting the read-back) "Nahi, atta 25 bag."
 3. "Haan, maang lo." (when asked about approval)
 4. "Haan." (final confirm)
 5. "Wapas karo." (undo)
+Why 8 bags first, and why "das kilo": the money is 33,600 outstanding + 8 x 420 + 10 x 240 = 39,360, under the 40,000 limit, so the first draft is clean and the agent reads it back. After "atta 25 bag" it is 33,600 + 12,900 = 46,500, over the limit. A first line of 20 bags would already breach the limit (44,400) and skip the read-back. The catalog has two atta sizes (SKU-ATTA-10, SKU-ATTA-20), so always say the pack size ("das kilo"), or the agent has to ask which one.
 Agent replies are generated, so never script them word for word. If the agent says something different, keep the take only if the facts are right.
 
 ## 4. Demo Day walkthrough (7 minutes)
@@ -63,3 +64,15 @@ Q&A prep: see section 5.
 - [ ] Mic and playback levels set, no notifications
 - [ ] `/trace` open on the new session id
 - [ ] Phone charged, screen mirroring ready
+
+## 7. Scripted run (measured from events and Firestore)
+`scripts/golden_path.py` types lines 1-5 above into a session and checks, from the gateway's events: the first draft (C-001, 8 and 10 lines, total 5,760, no issues, read-back), the corrected draft (12,900, credit 46,500 vs 40,000, `CREDIT_LIMIT_EXCEEDED`, no read-back), the approval request and held order, the owner's decision, the time from the decision to the spoken read-back (target 3,000 ms), the confirmed order ID, the undone order, and per-turn latency. With `--project` it also reads stock and outstanding from Firestore after the commit (175/70, 46,500) and after the undo (back to 200/80, 33,600). A check that was not measured prints `"ok": null`. The exit code is 1 if any check failed.
+```bash
+read -rs DEMO_TOKEN; export DEMO_TOKEN
+cd services/api
+uv run python ../../scripts/golden_path.py https://<service-url> --owner whatsapp --reset --project <project id>
+```
+- `--owner whatsapp`: the engine sends one real WhatsApp message to the owner; tap Approve on the verified phone.
+- `--owner erp`: the script approves through `POST /api/approvals/{id}/resolve`; no tap needed (the engine still sends the WhatsApp message if `OWNER_WHATSAPP` is set on the server).
+- `--reset` needs `ALLOW_SEED_RESET=true` on the server. Enable it only while rehearsing and remove it after: `gcloud run services update vaaniflow --update-env-vars=ALLOW_SEED_RESET=true` (and `--remove-env-vars=ALLOW_SEED_RESET`).
+- Typed lines test the engine, the approval path and the read-back; they do not test the microphone, speech recognition or audio latency (D-22).

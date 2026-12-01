@@ -94,11 +94,16 @@ def load_seed_documents(now: datetime) -> Documents:
     return {"customers": customers, "skus": skus, "orders": orders, "deliveries": deliveries}
 
 
-def commit_seed(project: str, *, reset: bool = False) -> dict[str, int]:
-    """Create the baseline, or atomically replace business data on the local emulator."""
+def commit_seed(project: str, *, reset: bool = False, allow_remote: bool = False) -> dict[str, int]:
+    """Create the baseline, or atomically replace business data on the local emulator.
+
+    `allow_remote` also permits a reset of Cloud Firestore (no emulator configured). An emulator
+    that is not on loopback is always refused.
+    """
     if reset:
         host = os.environ.get("FIRESTORE_EMULATOR_HOST", "")
-        if urlsplit(f"//{host}").hostname not in {"localhost", "127.0.0.1", "::1"}:
+        cloud = allow_remote and not host
+        if not cloud and urlsplit(f"//{host}").hostname not in {"localhost", "127.0.0.1", "::1"}:
             raise ValueError("--reset requires a loopback Firestore emulator")
 
     documents = load_seed_documents(datetime.now(UTC))
