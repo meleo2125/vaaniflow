@@ -83,23 +83,26 @@ Not done / unverified
 
 Next: stage 4 (Cloud Run, needs cloud commands approved one by one).
 
-### Stage 4: prepared in code and docs (1 Dec 2026); nothing run in the cloud yet
+### Stage 4: deployed (1 Dec 2026), typed session verified; awaiting owner review
 
-What is done (tests: 276 passed with the emulator; ruff clean)
-- Root `Dockerfile` (web build + API, `/srv` layout so `packs/`, `seed/` and `apps/web/dist` resolve), `.dockerignore`, `.gcloudignore` (no `.env*`). The old `services/api/Dockerfile` is removed (it lacked `packs/` and `seed/`). **The image has not been built** (no docker here); first build is Cloud Build in step 4 of the runbook.
-- `app/main.py` serves `apps/web/dist` (`/`, `/rep`, `/trace`, `/erp`, assets) when it exists; `WEB_DIST` overrides.
-- Gateway no longer requires the emulator: `missing_setting()` wants `LIVE_MODEL` and `GCP_PROJECT_ID` or `FIRESTORE_EMULATOR_HOST`.
-- `live_http_options()`: `v1beta` on AI Studio, SDK default on Vertex.
-- `scripts/live_probe.py`: one text turn through the real session config; prints backend, location, model, setup_ms, first_audio_ms (no credentials).
-- `docs/DEPLOY.md` runbook and D-71.
+Done (tests: 278 passed with the emulator; ruff clean on `services/api`)
+- Cloud Run service `vaaniflow`, `asia-south1`, revision 00002, min 1 / max 1, public URL `https://vaaniflow-495548908906.asia-south1.run.app`; runtime SA `vaaniflow-runtime` (datastore.user, aiplatform.user, per-secret access); 6 secrets in Secret Manager; Vertex API enabled; billing untouched; Cloud Firestore seeded (8 customers, 12 SKUs, 13 orders, 3 deliveries); 3 composite indexes created.
+- Vertex Live probe (asia-south1, `gemini-3.8-live`): setup 2026 ms, first audio 442.7 ms, one run.
+- Deployed check (`scripts/cloud_check.py`, typed, not confirmed): ready on `gemini-3.8-live`, read-back "Sharma General Store: 5 bag Atta 10 kg bag, total Rs 2,100. Confirm karun?" in 8,028 ms (one run, cold instance).
+- Two deploy bugs found and fixed with tests: missing `contracts/` and prompt in the image (`tests/test_image_layout.py`), missing Firestore indexes (D-71, `docs/DEPLOY.md` step 3b).
+- Code: root `Dockerfile`, web app served by the API, gateway accepts `GCP_PROJECT_ID`, Vertex-aware Live client, `scripts/live_probe.py`, `scripts/cloud_check.py`.
 
 Not done / unverified
-- No cloud command has run. Order in the runbook: read-only checks, Vertex probe (decides location and model ID), identity and secrets, deploy, seed, WhatsApp webhook URL (owner), deployed checks.
-- Vertex Live model ID and region are unknown (D-21). Search did not show `asia-south1` for Live models.
-- `/trace` and `/erp` use emulator Firestore settings in the browser; they will not work on Cloud Firestore until web config and rules are added.
-- Open question: confirm that the deploy project (`gen-lang-client-0871814180`, D-56) is the project that already has billing from SP3 and is not the free-tier Gemini key project. Deploy never changes billing.
+- Voice (microphone) session through Cloud Run on a phone over mobile data: not run.
+- Approval flow on the cloud: not run. Needs the Meta webhook URL (owner: Callback `<URL>/webhooks/whatsapp`, verify token = `WA_VERIFY_TOKEN`) and the owner's explicit OK for one real WhatsApp send.
+- 8 s for the first typed turn is slow and unexplained; a second turn and the voice path are not measured.
+- `/trace` and `/erp` do not work on Cloud Firestore (browser uses emulator settings, no web config or rules).
+- The `trace_events` and `approvals` indexes were still building when last checked; the `orders` index was READY.
+- Gateway logs only the exception class on a failed session; adding the message would have saved two log round trips (not changed).
+- Docker image has never been built locally (Cloud Build builds it).
+- Idle cost of min 1 (about $10 a month, D-48): `gcloud run services update vaaniflow --min=0` stops it when not recording.
 
-Next: owner approves the runbook commands one at a time. Then stage 5.
+Next: owner reviews; PRs #14, #15, #16 await merge; stage 5 (demo support) on the owner's go-ahead.
 
 ## Resume commands
 ```

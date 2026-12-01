@@ -68,8 +68,18 @@ done
 ```
 If a secret already exists, `create` fails and nothing is overwritten.
 
+## 3b. Firestore indexes (the emulator does not enforce them; Cloud Firestore does)
+Without the `orders` index the first draft fails with `FailedPrecondition` and the rep session closes with `INTERNAL_ERROR`. The three indexes in `firestore.indexes.json`:
+```bash
+gcloud firestore indexes composite create --project=$P --database='(default)' --collection-group=orders --query-scope=collection --field-config=field-path=customer_id,order=ascending --field-config=field-path=created_at,order=descending
+gcloud firestore indexes composite create --project=$P --database='(default)' --collection-group=trace_events --query-scope=collection --field-config=field-path=session_id,order=ascending --field-config=field-path=ts,order=ascending
+gcloud firestore indexes composite create --project=$P --database='(default)' --collection-group=approvals --query-scope=collection --field-config=field-path=status,order=ascending --field-config=field-path=created_at,order=ascending
+gcloud firestore indexes composite list --project=$P --database='(default)'     # wait for READY
+```
+`create` waits for the build; if the shell times out the index is still created, so check with `list`.
+
 ## 4. Build and deploy
-From the repo root. The root `Dockerfile` builds the web app and the API; `.gcloudignore` keeps `.env*`, tests and docs out of the upload.
+From the repo root. The root `Dockerfile` builds the web app and the API; `.gcloudignore` keeps `.env*`, tests and docs out of the upload, except `docs/AGENT_PROMPT.md` and `contracts/`, which the API reads at runtime (`tests/test_image_layout.py` guards this).
 ```bash
 gcloud run deploy $S --project=$P --region=$R --source=. --allow-unauthenticated \
   --service-account=$SA --cpu=1 --memory=1Gi --min=1 --max=1 --timeout=3600 --session-affinity \
@@ -88,6 +98,7 @@ cd services/api && uv run python ../../scripts/seed.py --project=$P
 Webhook (owner, in the Meta console): Callback URL `$URL/webhooks/whatsapp`, verify token = the `WA_VERIFY_TOKEN` secret value. Send "hi" from the owner's phone to the test number first (24-hour window, SETUP section 5).
 
 ## 6. Deployed checks
+Typed check without a commit: `read -rs DEMO_TOKEN; export DEMO_TOKEN`, then from `services/api`: `uv run python ../../scripts/cloud_check.py $URL`. Errors in the log show only the exception class (`gcloud logging read '... textPayload:"Rep session ended"'`).
 1. `GET $URL/health` returns ok; `$URL/rep` loads.
 2. Typed session from `/rep` with the demo token: "Sharma ji 5 bag 10 kilo atta" then "haan". Expect a verified order ID.
 3. Vertex Live from inside Cloud Run: open a voice session on a phone over mobile data and check `session.ready` carries the Vertex model.
