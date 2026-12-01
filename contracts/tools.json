@@ -72,6 +72,57 @@
           "returns": {"data": {"draft_id": "DR-0001", "version": 2, "state": "collecting", "lines": [], "total": 12900}}
         },
         {
+          "name": "update_order",
+          "description": "Add to or change the single order draft of this session with a small patch. Send only what the rep just said: the retailer as spoken (customer.query), and items with the product as spoken (sku.query), the integer quantity and the unit. The draft persists across turns, so never resend earlier items. You may send an id you were given in the catalog block, but only together with the words you heard (heard); the backend checks it. An item without a sku applies to the only line that still needs a quantity, or to the only line. Set qty 0 or remove to drop a line. An empty patch returns the current draft. The result lists what is still missing or ambiguous; follow data.next and ask only for that. When nothing is missing, the backend checks stock, price and credit and returns the read-back text in data.speak.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "customer": {
+                "type": "object",
+                "properties": {
+                  "query": {"type": "string", "description": "The retailer name as spoken, e.g. 'Sharma ji'."},
+                  "id": {"type": "string", "description": "A customer ID from the catalog block. Requires heard."},
+                  "heard": {"type": "string", "description": "The words the rep said for this retailer. Required with id."}
+                }
+              },
+              "items": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "line": {"type": "string", "description": "An existing line, e.g. 'L1', to change or remove."},
+                    "sku": {
+                      "type": "object",
+                      "properties": {
+                        "query": {"type": "string", "description": "The product as spoken, with any size, e.g. '10 kilo atta'."},
+                        "id": {"type": "string", "description": "A SKU ID from the catalog block. Requires heard."},
+                        "heard": {"type": "string", "description": "The words the rep said for this product. Required with id."}
+                      }
+                    },
+                    "qty": {"type": "integer", "minimum": 0, "description": "Whole selling units as the rep said them. A pack size such as '10 kg' is not a quantity."},
+                    "unit": {"type": "string", "enum": ["bag", "case", "carton"]},
+                    "remove": {"type": "boolean"}
+                  }
+                }
+              }
+            }
+          },
+          "returns": {"data": {
+            "draft_id": "DR-0001",
+            "version": 1,
+            "state": "readback_pending",
+            "customer": {"customer_id": "C-001", "name": "Sharma General Store"},
+            "lines": [{"line": "L1", "sku_id": "SKU-ATTA-10", "name": "Atta 10 kg bag", "qty": 5, "unit": "bag", "price": 420, "line_total": 2100, "status": "ok"}],
+            "total": 2100,
+            "missing": [],
+            "ambiguous": [],
+            "requires_approval": false,
+            "blocked": false,
+            "speak": "Sharma General Store: 5 bag Atta 10 kg bag, total Rs 2,100."
+          }}
+        },
+        {
           "name": "validate_draft",
           "description": "Run all checks in parallel: stock, price, credit, duplicate, customer status, confidence of each slot. Always call before read-back. Returns issues with a tier (T1 normal, T2 needs owner approval, T3 blocked) and low_confidence_slots to re-ask.",
           "parameters": {"type": "object", "properties": {}},

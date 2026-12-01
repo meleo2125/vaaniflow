@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 type PositiveInt = Annotated[int, Field(gt=0)]
@@ -73,6 +73,43 @@ class EditDraftLineInput(ToolInput):
 
 class RequestApprovalInput(ToolInput):
     reason_code: ApprovalReason
+
+
+class EntityRefInput(ToolInput):
+    """A spoken name to resolve, or an ID the model proposes together with the words it heard."""
+
+    query: str | SkipJsonSchema[None] = Field(default=None, min_length=1, exclude_if=_is_none)
+    id: str | SkipJsonSchema[None] = Field(default=None, min_length=1, exclude_if=_is_none)
+    heard: str | SkipJsonSchema[None] = Field(default=None, min_length=1, exclude_if=_is_none)
+
+    @model_validator(mode="after")
+    def need_query_or_id_with_heard(self) -> "EntityRefInput":
+        if self.query is None and (self.id is None or self.heard is None):
+            raise ValueError("Send a query, or an id together with the words heard")
+        return self
+
+
+class UpdateItemInput(ToolInput):
+    line: str | SkipJsonSchema[None] = Field(default=None, min_length=1, exclude_if=_is_none)
+    sku: EntityRefInput | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+    qty: NonNegativeInt | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+    unit: Unit | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+    remove: bool | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+
+    @model_validator(mode="after")
+    def need_something_to_change(self) -> "UpdateItemInput":
+        if self.remove is not None and self.line is None and self.sku is None:
+            raise ValueError("Name the line or product to remove")
+        if self.line is None and self.sku is None and self.qty is None and self.unit is None:
+            raise ValueError("An item needs a line, a product, a quantity or a unit")
+        return self
+
+
+class UpdateOrderInput(ToolInput):
+    customer: EntityRefInput | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+    items: Annotated[list[UpdateItemInput], Field(min_length=1)] | SkipJsonSchema[None] = Field(
+        default=None, exclude_if=_is_none
+    )
 
 
 class ConfirmOrderInput(ToolInput):
@@ -204,6 +241,44 @@ class ValidateDraftData(ToolData):
     blocked: bool
 
 
+class SlateCustomer(ToolModel):
+    customer_id: str
+    name: str
+
+
+class SlateLine(ToolModel):
+    line: str
+    sku_id: str | None = Field(default=None, exclude_if=_is_none)
+    name: str | None = Field(default=None, exclude_if=_is_none)
+    qty: int | None = Field(default=None, exclude_if=_is_none)
+    unit: Unit | None = Field(default=None, exclude_if=_is_none)
+    price: int | None = Field(default=None, exclude_if=_is_none)
+    line_total: int | None = Field(default=None, exclude_if=_is_none)
+    status: Literal["ok", "missing_qty", "ambiguous", "not_found", "unbound_qty"]
+
+
+class Ambiguity(ToolModel):
+    slot: str
+    options: list[str]
+
+
+class UpdateOrderData(ToolData):
+    draft_id: str
+    version: int
+    state: DraftState
+    customer: SlateCustomer | None = Field(default=None, exclude_if=_is_none)
+    lines: list[SlateLine]
+    total: int
+    missing: list[str]
+    ambiguous: list[Ambiguity]
+    credit: DraftCredit | None = Field(default=None, exclude_if=_is_none)
+    issues: list[ValidationIssue] | None = Field(default=None, exclude_if=_is_none)
+    low_confidence_slots: list[object] | None = Field(default=None, exclude_if=_is_none)
+    requires_approval: bool | None = Field(default=None, exclude_if=_is_none)
+    blocked: bool | None = Field(default=None, exclude_if=_is_none)
+    speak: str | None = Field(default=None, exclude_if=_is_none)
+
+
 class RequestApprovalData(ToolData):
     approval_id: str
     status: ApprovalStatus
@@ -258,6 +333,7 @@ TOOL_MODELS: dict[str, tuple[type[ToolInput], object]] = {
     "find_sku": (QueryInput, ToolResult[FindSkuData]),
     "upsert_draft": (UpsertDraftInput, ToolResult[DraftData]),
     "edit_draft_line": (EditDraftLineInput, ToolResult[DraftData]),
+    "update_order": (UpdateOrderInput, ToolResult[UpdateOrderData]),
     "validate_draft": (ToolInput, ToolResult[ValidateDraftData]),
     "request_approval": (RequestApprovalInput, ToolResult[RequestApprovalData]),
     "readback": (ToolInput, ToolResult[ReadbackData]),
