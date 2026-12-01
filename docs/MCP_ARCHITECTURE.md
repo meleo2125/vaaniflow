@@ -174,6 +174,7 @@ Nothing is deleted until the MCP path passes the acceptance below. `ORDER_TOOL=m
 5. **Flip** `ORDER_TOOL=mcp` as default only if the phone rehearsal beats the slate path; otherwise keep slate for the demo.
 6. **HTTP `/mcp`** read-only with a bearer token; point the ADK Ops agent at it (S6) and show Claude Desktop calling
    `stock_check`.
+   *Status 1 Dec 2026:* the endpoint is built (D-87, `app/mcp/http.py`); the Ops agent is not.
 
 Estimate: steps 1 to 4 about two days of work; 5 needs one phone session from you; 6 about half a day.
 

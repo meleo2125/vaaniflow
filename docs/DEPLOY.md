@@ -69,6 +69,8 @@ done
 If a secret already exists, `create` fails and nothing is overwritten.
 Optional `OWNER_TOKEN` (secret `vaaniflow-OWNER_TOKEN`, same pattern): the owner's credential for `POST /api/approvals/{id}/resolve`, separate from the rep's `DEMO_TOKEN`. Without it that endpoint is closed and approvals resolve only from the WhatsApp tap.
 
+Optional `MCP_TOKEN`: the bearer token for the read-only MCP endpoint `POST /mcp` (stateless streamable HTTP, JSON). It serves only `find_customer`, `find_sku`, `list_customers`, `stock_check` and `recent_orders`, from an engine with no Firestore client. Without `MCP_TOKEN` the route answers 404 and no engine is built. It is separate from `DEMO_TOKEN` and `OWNER_TOKEN`; neither opens it. Clients send `Authorization: Bearer <token>`. Local check: set `MCP_TOKEN` in the shell that starts uvicorn, then `claude mcp add --transport http vaaniflow http://127.0.0.1:8080/mcp --header "Authorization: Bearer $MCP_TOKEN"`. Not set on Cloud Run yet.
+
 ## 3b. Firestore indexes (the emulator does not enforce them; Cloud Firestore does)
 Without the `orders` index the first draft fails with `FailedPrecondition` and the rep session closes with `INTERNAL_ERROR`. The three indexes in `firestore.indexes.json`:
 ```bash

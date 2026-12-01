@@ -4,10 +4,12 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.routing import Route
 
 from app.api import router as api_router
 from app.connectors.whatsapp import router as whatsapp_router
 from app.gateway import router as gateway_router
+from app.mcp.http import McpHttp
 
 WEB_ROUTES = ("/", "/rep", "/trace", "/erp")
 
@@ -24,7 +26,10 @@ def mount_web(api: FastAPI, dist: Path) -> None:
     api.mount("/", StaticFiles(directory=dist), name="web")
 
 
-app = FastAPI(title="VaaniFlow API")
+mcp_http = McpHttp()
+app = FastAPI(title="VaaniFlow API", lifespan=mcp_http.lifespan)
+# Read-only MCP for the Ops agent. Off (404) unless MCP_TOKEN is set. Before the web mount at "/".
+app.router.routes.append(Route("/mcp", mcp_http))
 app.include_router(api_router)
 app.include_router(whatsapp_router)
 app.include_router(gateway_router)
