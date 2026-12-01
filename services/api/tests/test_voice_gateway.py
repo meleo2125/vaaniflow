@@ -59,6 +59,7 @@ def setup_voice():
     ws, live, engine = AsyncMock(), AsyncMock(), Mock()
     engine.pack = load_pack("distributor_orders")
     engine.erp.list_skus.return_value = []
+    engine.check_claim.return_value = None
     engine.draft.id, engine.draft.version = "draft", 1
     engine.draft.lines = []
     return VoiceSession(ws, engine, live, {"sharma", "atta", "bag"}), ws, live, engine

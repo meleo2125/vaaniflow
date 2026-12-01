@@ -118,14 +118,14 @@ Not done / unverified
 - Cloud golden path (1 Dec 2026, `--owner whatsapp`, Cloud Firestore): passed, 13 of 13 checks, real tap on the owner's phone. Order A-1043 committed and undone; stock back to atta 200 / parle 80, outstanding 33,600. Draft arrived 496-784 ms after each line; agent text 10.6 s, 7.7 s, 5.6 s (typed mode waits for the model's turn, not voice latency); approval decision to read-back 1 ms. The next order is A-1044 (A-1043 and AP-0007/AP-0008 stay in Cloud Firestore); reset to A-1042 before recording.
 - WhatsApp needs two things before every demo: the Meta webhook set to `https://vaaniflow-495548908906.asia-south1.run.app/webhooks/whatsapp` with the stored `WA_VERIFY_TOKEN` (a mistyped token gives 403 on Meta's verification), and a "hi" sent from the owner's phone to the test number within the last 24 hours. Without the window Meta accepts the send, returns a message ID and never delivers it, so nothing shows up in our logs. App-level INFO lines are not in the Cloud Run log (no logging config), only warnings.
 - Voice (microphone) path: not run. Voice undo relies on a `next` hint on the confirm result (unmeasured live).
-- **D-51 claim guard is not built.** The model can still say an order is placed or cancelled with no matching tool result (seen on "Wapas karo." before the typed fix). Needs its own work package before recording.
+- **D-51 claim guard: built (D-74), not yet tried with a live voice.** A false "placed" or "cancelled" claim is traced (`claim_blocked`), raised as WS error `FALSE_COMPLETION_CLAIM`, and corrected (typed: the engine's text replaces the model's; voice: one injected correction). `/rep` does not show the red flag yet (web work). Tamil and Devanagari patterns need a native reader.
 - The web `/rep` page only handles `order.update`; it has no draft card or approval display, no `/erp` Approve/Reject buttons, and `/trace` and `/erp` do not work on Cloud Firestore.
 - Known limit: "aur atta 5 bag" (add more) edits the one atta line; only the read-back shows it (D-72).
 - `contracts/firestore_schema.md` lists the approvals index as `status ASC, created_at DESC`; `firestore.indexes.json` and the deployed index use ASC.
 - Mock Tally server and `ErpConnector`: not started (stage 5 says only if time remains).
 - PRs #14, #15, #16 still await merge; the voice branch is not pushed and has no PR.
 
-Next, in the agreed order: (1) done: redeploy and cloud golden path, (2) build the claim guard, (3) web draft card, `/erp` approve buttons, `/trace` and `/erp` on Cloud Firestore, (4) voice rehearsal on a phone.
+Next, in the agreed order: (1) done: redeploy and cloud golden path, (2) done: claim guard (not yet deployed), (3) web draft card, `/erp` approve buttons, `/trace` and `/erp` on Cloud Firestore, (4) voice rehearsal on a phone.
 
 ## Resume commands
 ```

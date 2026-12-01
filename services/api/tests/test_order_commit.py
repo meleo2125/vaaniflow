@@ -257,7 +257,9 @@ def test_u28_undo_posts_linked_reversals(scenario: Scenario) -> None:
     scenario.draft()
     scenario.confirmable()
     assert scenario.engine.confirm_order({"rep_confirmed": True}).ok
+    assert scenario.engine.claims.status == "placed"
     result = scenario.engine.undo_order({})
+    assert scenario.engine.claims.status == "cancelled"
     assert result.ok and result.data.order_id == "A-1042" and result.data.status == "undone"
     assert scenario.records("orders")["A-1042"]["status"] == "undone"
     ledger = scenario.records("ledger")
@@ -279,6 +281,7 @@ def test_u29_rejects_second_undo(scenario: Scenario) -> None:
     assert not result.ok and result.code == "UNDO_NOT_ALLOWED"
     replay = scenario.engine.confirm_order({"rep_confirmed": True})
     assert replay.ok and replay.code == "IDEMPOTENT_REPLAY"
+    assert scenario.engine.claims.status == "cancelled"  # a replay does not make it placed again
     assert replay.data.order_id == "A-1042" and replay.data.status == "undone"
     assert replay.data.total == 2100
     assert replay.data.next == "Report the current order status and do not claim a new order."

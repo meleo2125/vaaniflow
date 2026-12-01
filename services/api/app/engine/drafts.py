@@ -17,6 +17,7 @@ from app.agent.evidence import is_consent
 from app.connectors.firestore import ErpConnector, Record
 from app.engine import approvals
 from app.engine.catalog import Customer, Sku
+from app.engine.claims import Claim, ClaimLedger
 from app.engine.commit import commit_order, idempotency_key
 from app.engine.confidence import SpeechEvidence
 from app.engine.disambiguation import Candidate, ResolutionContext, resolve_entity
@@ -102,6 +103,8 @@ def _traced[**P, R](
             int((monotonic() - start) * 1000),
             {"code": result.code},
         )
+        # A replay of an old order (IDEMPOTENT_REPLAY) changes nothing, so it backs no claim.
+        engine.claims.record(tool.__name__, ok=result.ok and result.code == "OK")
         return result
 
     return run
@@ -185,6 +188,22 @@ class OrderEngine:
         self.last_version = 0
         self.slate_draft = False
         self.last_user_turn: tuple[datetime, str] | None = None
+        self.claims = ClaimLedger()
+
+    def check_claim(self, text: str, turn_id: str | None) -> Claim | None:
+        """Flag the first completion claim in the agent's words that no tool result supports."""
+        claim = self.claims.unbacked(text)
+        if claim is not None:
+            self.emit_trace(
+                self.session_id,
+                "error",
+                "rule",
+                "claim_blocked",
+                "error",
+                0,
+                {"kind": claim.kind, "phrase": claim.phrase, "turn_id": turn_id},
+            )
+        return claim
 
     @_traced
     def find_customer(

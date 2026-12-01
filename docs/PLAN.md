@@ -22,6 +22,7 @@ Work packages (WP) are tagged with an owner: **A** voice + agent, **B** engine +
 | WP-2.1 | Order engine and disambiguation | B | done | PR #12. U-01–U-20 passed. The emulator classified the ₹12,900 Sharma order as T2 at ₹46,500 projected exposure. |
 | WP-2.2 | Transactional commit, idempotency and undo | B | done | PR #12. U-21–U-30 passed. Simultaneous confirmations created one order and one debit. Undo posted linked reversals, and the dispatch timestamp blocked undo. |
 | WP-2.3 | Typed Gemini session and engine tools | A | done | Commit `fa78d8f`. Live prompt cases 1–4 and 6–7 passed. The browser corrected the T1 draft to six bags, confirmed A-1042 for ₹2,520, and Firestore showed one debit. |
+| WP-5.2 (claim guard) | Completion-claim guard (D-51, D-74) | A | done | `engine/claims.py` plus typed and voice wiring. U-41 and P-9 pass in tests (no live voice run yet). Review fixes: stale voice correction, claim plus question in one sentence, "ko" and "successfully" phrasings. |
 
 (Add one row per WP as you finish it, with the PR or commit.)
 

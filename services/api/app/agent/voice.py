@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
 from math import isfinite
@@ -19,6 +20,7 @@ from app.agent.evidence import is_affirmative
 from app.agent.live import LiveSession
 from app.agent.tools import READ_ONLY_TOOLS, dispatch, dispatch_batch
 from app.connectors.firestore import Record
+from app.engine.claims import error_message, model_correction
 from app.engine.confidence import SpeechEvidence
 from app.engine.drafts import OrderEngine
 from app.engine.matching import phonetic, tokens
@@ -127,6 +129,7 @@ class VoiceTurn:
     first_audio_at: int | None = None
     tool_ms: int = 0
     first_token_traced: bool = False
+    correction: bool = False
 
 
 class VoiceSession:
@@ -151,6 +154,7 @@ class VoiceSession:
         self.engine_lock = asyncio.Lock()
         self.turn_lock = asyncio.Lock()
         self.interrupted = False
+        self.background: set[asyncio.Task[None]] = set()
 
     async def emit(self, kind: str, **fields: object) -> None:
         await self.ws.send_json({"type": kind, **fields})
@@ -357,6 +361,7 @@ class VoiceSession:
         transcript = "".join(turn.output_parts).strip()
         if transcript:
             await self.emit("transcript.agent", text=transcript, final=True)
+            await self._check_claim(turn, transcript)
         draft = self.engine.draft
         if (
             draft
@@ -387,6 +392,29 @@ class VoiceSession:
                 tool_ms_total=turn.tool_ms,
             )
         await self.emit("state", value="listening")
+
+    async def _check_claim(self, turn: VoiceTurn, transcript: str) -> None:
+        """D-51: the audio already played, so flag a false claim and make the model correct it.
+
+        A correction turn that claims again is flagged but not corrected a second time.
+        """
+        evidence = turn.evidence
+        claim = self.engine.check_claim(transcript, evidence.turn_id if evidence else None)
+        if claim is None:
+            return
+        await self.emit("error", code="FALSE_COMPLETION_CLAIM", message=error_message(claim))
+        if not turn.correction:
+            # The correction waits for a quiet moment, so the engine may have moved on by then:
+            # its text is written when it is sent, and dropped if the claim has since come true.
+            task = asyncio.create_task(
+                self._inject(
+                    lambda: model_correction(claim, self.engine.claims.status),
+                    correction=True,
+                    skip=lambda: self.engine.claims.status == claim.kind,
+                )
+            )
+            self.background.add(task)
+            task.add_done_callback(self.background.discard)
 
     async def on_message(self, message: types.LiveServerMessage) -> None:
         async with self.turn_lock:
@@ -560,20 +588,32 @@ class VoiceSession:
                     else:
                         await self.emit("error", code=result.code, message=result.message)
 
-    async def _inject(self, text: str, readback: tuple[str, int, str] | None = None) -> None:
+    async def _inject(
+        self,
+        text: str | Callable[[], str],
+        readback: tuple[str, int, str] | None = None,
+        *,
+        correction: bool = False,
+        skip: Callable[[], bool] | None = None,
+    ) -> None:
         """Speak backend news in its own turn, once the rep and the model are quiet."""
         for _ in range(100):
             async with self.turn_lock:
                 turn = self.turn
                 if not (turn.input_parts or turn.evidence or turn.pending or turn.reply_started):
+                    if skip is not None and skip():
+                        return
+                    body = text() if callable(text) else text
                     evidence = SpeechEvidence(
                         transcript="", turn_id=uuid4().hex, typed=False, snr_db=self.snr
                     )
-                    self.turn = VoiceTurn(evidence=evidence, readback=readback)
+                    self.turn = VoiceTurn(
+                        evidence=evidence, readback=readback, correction=correction
+                    )
                     self.shown_readback = None
                     await self.emit("state", value="thinking")
                     await self.live.send_client_content(
-                        turns=types.Content(role="user", parts=[types.Part(text=text)]),
+                        turns=types.Content(role="user", parts=[types.Part(text=body)]),
                         turn_complete=True,
                     )
                     return
@@ -632,3 +672,12 @@ class VoiceSession:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            await self.close()
+
+    async def close(self) -> None:
+        """Drop corrections still waiting for a quiet moment."""
+        pending = list(self.background)
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        self.background.clear()

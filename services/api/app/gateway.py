@@ -22,6 +22,7 @@ from app.agent.prompt import build_prompt, catalog_block
 from app.agent.tools import dispatch_batch, turn_evidence
 from app.agent.voice import VoiceSession, voice_lexicon
 from app.connectors.firestore import FirestoreConnector
+from app.engine.claims import error_message, rep_correction
 from app.engine.drafts import OrderEngine
 from app.engine.trace import TraceWriter
 from app.packs import load_pack
@@ -275,7 +276,13 @@ class TypedSession:
             await self._agent_text(f"{readback[2]} Confirm karun?")
             self.shown_readback = (current.id, current.version)
         elif reply := (authoritative or "".join(spoken).strip() or "".join(model_text).strip()):
-            await self._agent_text(reply)
+            # Engine-written replies are facts; only the model's own words can claim too much.
+            claim = None if authoritative else self.engine.check_claim(reply, evidence.turn_id)
+            if claim is None:
+                await self._agent_text(reply)
+            else:
+                await _error(self.ws, "FALSE_COMPLETION_CLAIM", error_message(claim))
+                await self._agent_text(rep_correction(claim, self.engine.claims.status))
         else:
             await asyncio.to_thread(
                 self.engine.emit_trace,
