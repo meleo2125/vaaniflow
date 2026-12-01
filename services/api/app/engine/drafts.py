@@ -20,7 +20,7 @@ from app.engine.confidence import SpeechEvidence
 from app.engine.disambiguation import Candidate, ResolutionContext, resolve_entity
 from app.engine.matching import spoken_alias
 from app.engine.policy import OrderPolicy
-from app.engine.trace import TraceActor, TraceKind, TraceStatus, emit
+from app.engine.trace import TraceSink, best_effort, emit
 from app.engine.undo import ALREADY_DISPATCHED, commit_undo
 from app.engine.validate import OrderValidationData, evaluate_draft
 from app.packs import ActionPack
@@ -44,9 +44,6 @@ from app.tool_models import (
     UpsertDraftInput,
 )
 
-type TraceSink = Callable[
-    [str, TraceKind, TraceActor, str, TraceStatus, int, dict[str, object]], str
-]
 NO_SPEECH = SpeechEvidence()
 NO_RESOLUTION_CONTEXT = ResolutionContext()
 logger = logging.getLogger(__name__)
@@ -153,7 +150,7 @@ class OrderEngine:
         self.draft_id = draft_id
         self.route = route
         self.clock = clock
-        self.emit_trace = emit_trace
+        self.emit_trace = best_effort(emit_trace)
         self.firestore = firestore
         self.rep_id = rep_id
         self.on_order_change = on_order_change
@@ -468,7 +465,9 @@ class OrderEngine:
         )
 
     @_traced
-    def undo_order(self, proposal: dict[str, object]) -> ToolResult[UndoOrderData]:
+    def undo_order(
+        self, proposal: dict[str, object], *, own_session_only: bool = False
+    ) -> ToolResult[UndoOrderData]:
         try:
             args = UndoOrderInput.model_validate(proposal)
         except ValidationError:
@@ -481,6 +480,7 @@ class OrderEngine:
             order_id=args.order_id,
             session_id=self.session_id,
             now=self.clock(),
+            own_session_only=own_session_only,
         )
         if code == ALREADY_DISPATCHED:
             return _failure("UNDO_NOT_ALLOWED", "This order has already been dispatched.")

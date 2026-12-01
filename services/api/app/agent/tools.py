@@ -1,5 +1,8 @@
 """Dispatch the enabled Live tools through the order engine."""
 
+import asyncio
+from collections.abc import Sequence
+
 from google.genai import types
 
 from app.agent.evidence import PendingQuantity, is_undo_request, typed_quantities
@@ -78,3 +81,35 @@ def dispatch(
         message="This tool or its arguments are unavailable in this session.",
         data=OpenToolData(),
     ).model_dump(mode="json")
+
+
+# Pure catalog reads: they change no engine state, so a batch of them may run at once.
+READ_ONLY_TOOLS = frozenset({"find_customer", "find_sku"})
+
+
+async def dispatch_batch(
+    engine: OrderEngine,
+    calls: Sequence[types.FunctionCall],
+    evidence: SpeechEvidence,
+) -> list[dict[str, object]]:
+    """Run one tool-call batch. Consecutive lookups run concurrently; everything else in order."""
+    results: list[dict[str, object]] = []
+    lookups: list[types.FunctionCall] = []
+
+    async def flush() -> None:
+        if lookups:
+            results.extend(
+                await asyncio.gather(
+                    *(asyncio.to_thread(dispatch, engine, call, evidence) for call in lookups)
+                )
+            )
+            lookups.clear()
+
+    for call in calls:
+        if call.name in READ_ONLY_TOOLS:
+            lookups.append(call)
+            continue
+        await flush()
+        results.append(await asyncio.to_thread(dispatch, engine, call, evidence))
+    await flush()
+    return results

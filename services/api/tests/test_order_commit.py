@@ -291,3 +291,44 @@ def test_u30_rejects_undo_after_delivery(scenario: Scenario) -> None:
     assert not result.ok and result.code == "UNDO_NOT_ALLOWED"
     assert scenario.records("orders")["A-1000"]["status"] == "delivered"
     scenario.assert_no_writes()
+
+
+def test_client_undo_is_scoped_to_its_own_session(scenario: Scenario) -> None:
+    scenario.draft()
+    scenario.confirmable()
+    assert scenario.engine.confirm_order({"rep_confirmed": True}).ok
+    before = {
+        name: scenario.records(name)
+        for name in ("orders", "customers", "skus", "ledger", "stock_movements")
+    }
+    other = scenario.new_session("second-session")
+    # Another session's order and a seeded history order must look like they do not exist.
+    for order_id in ("A-1042", "A-1001"):
+        result = other.undo_order({"order_id": order_id}, own_session_only=True)
+        assert not result.ok and result.code == "NOT_FOUND"
+    assert {name: scenario.records(name) for name in before} == before
+
+    result = scenario.engine.undo_order({"order_id": "A-1042"}, own_session_only=True)
+    assert result.ok and result.data.order_id == "A-1042" and result.data.status == "undone"
+
+
+def test_a_failing_trace_write_cannot_fail_a_booked_order(scenario: Scenario) -> None:
+    def broken(*args: object) -> str:
+        raise RuntimeError("trace store unavailable")
+
+    engine = OrderEngine(
+        scenario.erp,
+        load_pack("distributor_orders"),
+        session_id="trace-down",
+        draft_id="DR-0001",
+        route=4,
+        clock=lambda: scenario.now,
+        firestore=scenario.client,
+        rep_id="R-01",
+        emit_trace=broken,
+    )
+    scenario.draft(engine=engine)
+    scenario.confirmable(engine)
+    result = engine.confirm_order({"rep_confirmed": True})
+    assert result.ok and result.code == "OK" and result.data.order_id == "A-1042"
+    assert scenario.records("orders")["A-1042"]["status"] == "confirmed"
