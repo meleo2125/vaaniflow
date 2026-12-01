@@ -378,3 +378,30 @@ def test_the_trace_records_what_the_model_asked_for(engine: OrderEngine) -> None
     tool_call = next(c for c in calls if c[1] == "tool_call")
     assert tool_call[3] == "update_order"
     assert tool_call[6] == {"args": patch}
+
+
+def test_an_unknown_item_is_not_overwritten_by_the_next_item_in_the_same_patch(
+    rep: Rep,
+) -> None:
+    result = rep.says(
+        "Sharma ji ke yahan 8 bag xyzzy namkeen aur 10 case Parle-G",
+        {
+            "customer": {"query": "Sharma ji"},
+            "items": [item("xyzzy namkeen", 8, unit="bag"), item("Parle-G", 10, unit="case")],
+        },
+    )
+    by_status = {line.status: line for line in result.data.lines}
+    assert set(by_status) == {"not_found", "ok"}
+    assert by_status["ok"].sku_id == PARLE and result.data.speak is None
+
+
+@pytest.mark.parametrize(
+    ("said", "sku"),
+    [("das kilo atta", ATTA), ("bees kilo atta", ATTA20), ("10 kilo atta", ATTA)],
+)
+def test_a_spoken_pack_size_in_a_product_name_resolves(rep: Rep, said: str, sku: str) -> None:
+    result = rep.says(
+        f"Sharma ji ke yahan 3 bag {said}",
+        {"customer": {"query": "Sharma ji"}, "items": [item(said, 3, unit="bag")]},
+    )
+    assert [line.sku_id for line in result.data.lines] == [sku]

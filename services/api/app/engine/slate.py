@@ -42,6 +42,23 @@ def _words(text: str) -> tuple[str, ...]:
     return tuple(mass_unit(word) for word in tokens(_NOT_A_COUNT.sub(" invalid ", text)))
 
 
+def pack_size_digits(text: str, pack: ActionPack) -> str:
+    """ "das kilo atta" -> "10 kilo atta": a spoken number right before a mass unit is a pack size.
+    Words that are numbers only with a unit after them ("do") are left alone."""
+    numbers = pack.lexicon["number_words"]
+    ambiguous = set(pack.lexicon["number_ambiguous"]["needs_unit_after"])
+    parts = text.split()
+    return " ".join(
+        str(numbers[part.lower()])
+        if isinstance(numbers.get(part.lower()), int)
+        and part.lower() not in ambiguous
+        and index + 1 < len(parts)
+        and mass_unit(parts[index + 1].lower()) == "kg"
+        else part
+        for index, part in enumerate(parts)
+    )
+
+
 def unit_words(pack: ActionPack, unit: str) -> set[str]:
     aliases = pack.lexicon["units"].get(unit, [])
     words = {
@@ -137,7 +154,7 @@ def resolve_ref(
     if ref.id is not None and turn is None:
         return Resolved(problem="rejected")
     candidates = [Candidate.from_catalog(row, f"{kind}_id") for row in rows]
-    resolution = resolve_entity(pack, kind, words, candidates, context)
+    resolution = resolve_entity(pack, kind, pack_size_digits(words, pack), candidates, context)
     if not resolution.ranked:
         return Resolved(problem="not_found")
     top = resolution.ranked[0].candidate
@@ -207,6 +224,7 @@ class SlateMerge:
         self.counted = counted(evidence.transcript or "", pack)
         self.counts = {count.value for count in self.counted}
         self.multi = False
+        self.fresh: set[str] = set()  # lines this patch created: a later item must not adopt them
         limit = pack.lexicon["numbers"]["max_qty_per_line"]
         assert isinstance(limit, int)
         self.max_qty = limit
@@ -268,7 +286,9 @@ class SlateMerge:
             if same is not None:
                 target = same
             elif target is None:
-                unresolved = [ln for ln in slate.lines if ln.sku_id is None]
+                unresolved = [
+                    ln for ln in slate.lines if ln.sku_id is None and ln.key not in self.fresh
+                ]
                 target = unresolved[0] if len(unresolved) == 1 else None
         elif target is None:
             needing = [ln for ln in slate.lines if ln.qty is None or ln.unbound]
@@ -284,6 +304,7 @@ class SlateMerge:
         if target is None:
             slate.counter += 1
             target = Line(key=f"L{slate.counter}")
+            self.fresh.add(target.key)
             slate.lines.append(target)
         line = target
         if resolved is not None:
