@@ -207,6 +207,7 @@ def test_typed_turns_require_readback_and_real_yes(monkeypatch: pytest.MonkeyPat
     except OSError as exc:
         pytest.skip(f"Local Firestore emulator on port 8081 unavailable ({exc.strerror})")
 
+    monkeypatch.setenv("ORDER_TOOL", "legacy")  # scripted calls use the find/upsert tools
     monkeypatch.setenv("FIRESTORE_EMULATOR_HOST", "127.0.0.1:8081")
     project = f"demo-wp23-{uuid4().hex[:12]}"
     monkeypatch.setenv("GCP_PROJECT_ID", project)
@@ -332,7 +333,10 @@ def typed_session(monkeypatch: pytest.MonkeyPatch):
         yield ws, live, project, turn
 
 
-def test_typed_yes_after_a_declined_readback_does_not_commit(typed_session) -> None:
+def test_typed_yes_after_a_declined_readback_does_not_commit(
+    typed_session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ORDER_TOOL", "legacy")
     ws, live, project, turn = typed_session
     turn("Sharmaji 5 bag 10 kilo atta")
     shown = turn("read back")

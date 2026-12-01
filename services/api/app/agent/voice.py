@@ -4,7 +4,7 @@ import asyncio
 import json
 import re
 import unicodedata
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from functools import partial
 from math import isfinite
 from time import monotonic, time_ns
@@ -13,24 +13,16 @@ from uuid import uuid4
 from fastapi import WebSocket, WebSocketDisconnect
 from google.genai import types
 
-from app.agent.evidence import (
-    PendingProduct,
-    PendingQuantity,
-    is_affirmative,
-    pending_product,
-    pending_quantity,
-)
+from app.agent.evidence import is_affirmative
 from app.agent.live import LiveSession
-from app.agent.tools import READ_ONLY_TOOLS, dispatch, dispatch_batch, turn_evidence
+from app.agent.tools import READ_ONLY_TOOLS, dispatch, dispatch_batch
 from app.connectors.firestore import Record
 from app.engine.confidence import SpeechEvidence
 from app.engine.drafts import OrderEngine
 from app.engine.matching import phonetic, tokens
+from app.packs import ActionPack
 
 REASK = "Awaaz clear nahi aayi, dobara bolna?"
-QUANTITY_REASK = "Kitne bag ya case chahiye? Quantity aur unit dobara boliye."
-PRODUCT_REASK = "Kaunsa product chahiye? Product ka naam aur pack size boliye."
-PRODUCT_NAME_REASK = "Kaunsa product chahiye? Sirf product ka naam boliye."
 # D-52 uses explicit pack and command vocabulary. Filler words are deliberately absent.
 COMMANDS = frozenset(
     "order likh likho confirm confirmation undo cancel wapas dobara nahi nahin nhi no na "
@@ -38,60 +30,11 @@ COMMANDS = frozenset(
     "वापस बदल आर्डर कन्फर्म ஆம் இல்லை".split()
 )
 YES_NO = frozenset("haan han haa ha yes no na nahi nahin nhi हाँ हां नहीं ஆம் இல்லை".split())
-# Only independent, unambiguous whole-word forms are corroborated. Ambiguous quantities re-ask.
-NUMBER_WORDS = {
-    word: str(number)
-    for number, spellings in {
-        1: "ek एक one ஒன்று",
-        2: "do दो two இரண்டு",
-        3: "teen तीन three மூன்று",
-        4: "char chaar चार four நான்கு",
-        5: "panch paanch पाँच पांच five ஐந்து",
-        6: "chhe chhah chah छः छह छे six ஆறு",
-        7: "saat सात seven ஏழு",
-        8: "aath आठ eight எட்டு",
-        9: "nau नौ nine ஒன்பது",
-        10: "das dus दस ten பத்து",
-        25: "pachis pachchis पच्चीस",
-        50: "pachas pachaas पचास",
-    }.items()
-    for word in spellings.split()
-}
-# Keep punctuation, ranges, signs and decimals available to the strict quantity checker.
-NUMBER_PATTERN = re.compile(
-    r"(?<![\w-])(?:"
-    + "|".join(sorted(NUMBER_WORDS, key=lambda word: (-len(word), word)))
-    + r"|\d+)(?![\w-])",
-    re.IGNORECASE,
-)
-NUMBER_MODIFIERS = frozenset(
-    "minus negative point decimal half twenty thirty forty fifty sixty seventy eighty ninety "
-    "hundred thousand lakh crore sau hazaar adha aadha डेढ़ ढाई आधा सौ हजार हज़ार "
-    "दशमलव முப்பது நூறு ஆயிரம்".split()
-)
 NON_HINGLISH = frozenset("¿¡ñőűãõçè")
 SUPPORTED_INPUT_LANGUAGES = frozenset({"hi", "en", "ta", "und", "mul"})
 
 # A tool can arrive before the independent ASR stream completes. Fail closed if it never does.
 TRANSCRIPT_WAIT_SECONDS = 3
-
-
-def normalize_voice_numbers(text: str) -> str:
-    def replace(match: re.Match[str]) -> str:
-        before = tokens(text[: match.start()])
-        word = match[0].casefold()
-        if word in {"do", "दो"} and before[-1:] in {("kar",), ("कर",), ("likh",), ("लिख",)}:
-            return match[0]
-        after = tokens(text[match.end() :])
-        neighbors = before[-1:] + after[:1]
-        if any(
-            word in NUMBER_WORDS or word in NUMBER_MODIFIERS or word.isdecimal()
-            for word in neighbors
-        ):
-            return "invalidnumber"
-        return NUMBER_WORDS.get(word, match[0])
-
-    return NUMBER_PATTERN.sub(replace, text)
 
 
 def _base_language(code: str | None) -> str:
@@ -104,7 +47,6 @@ def is_junk(
     snr_db: float | None,
     *,
     language_code: str | None = None,
-    verified_product_reply: bool = False,
 ) -> bool:
     language = _base_language(language_code)
     if language and language not in SUPPORTED_INPUT_LANGUAGES:
@@ -118,12 +60,12 @@ def is_junk(
         ):
             return True
     words = tokens(text)
+    phonetics = {phonetic(word) for word in lexicon}
     if len(words) == 1:
         word = words[0]
         return not (
-            verified_product_reply or word.isdecimal() or word in YES_NO or word in NUMBER_WORDS
+            word.isdecimal() or word in YES_NO or word in lexicon or phonetic(word) in phonetics
         )
-    phonetics = {phonetic(word) for word in lexicon}
     return not any(
         word in COMMANDS or word.removesuffix("s") in lexicon or phonetic(word) in phonetics
         for word in words
@@ -140,25 +82,8 @@ def voice_lexicon(engine: OrderEngine, customers: list[Record], skus: list[Recor
     ]
     for record in customers + skus:
         labels.extend([str(record["name"]), *record.get("aliases", [])])
-    return {word for label in labels for word in tokens(label) if any(c.isalpha() for c in word)}
-
-
-def _has_unverified_quantity(call: types.FunctionCall, evidence: SpeechEvidence) -> bool:
-    args = call.args or {}
-    if call.name == "upsert_draft":
-        lines = args.get("lines")
-        lines = lines if isinstance(lines, list) else []
-    elif call.name == "edit_draft_line":
-        lines = [args]
-    else:
-        return False
-    return any(
-        isinstance(line, dict)
-        and isinstance(sku := line.get("sku_id"), str)
-        and type(qty := line.get("qty")) is int
-        and evidence.quantity_for(sku) != qty
-        for line in lines
-    )
+    words = {word for label in labels for word in tokens(label) if any(c.isalpha() for c in word)}
+    return words | {word for word in engine.pack.lexicon["number_words"] if word.isalpha()}
 
 
 def _tool_failure(code: str, message: str, next_hint: str) -> dict:
@@ -176,9 +101,10 @@ def language_hint(text: str, provider_code: str | None) -> str:
     return "en" if code == "en" else "hi-en"
 
 
-def _readback_words(text: str) -> tuple[str, ...]:
+def _readback_words(text: str, pack: ActionPack) -> tuple[str, ...]:
     text = re.sub(r"(?<=\d),(?=\d{3}\b)", "", text)
-    return tokens(normalize_voice_numbers(text))
+    numbers = pack.lexicon["number_words"]
+    return tuple(str(numbers.get(word, word)) for word in tokens(text))
 
 
 @dataclass
@@ -195,8 +121,6 @@ class VoiceTurn:
     evidence: SpeechEvidence | None = None
     rejected: bool = False
     confirmed: bool = False
-    clarification: str | None = None
-    product_reply: str | None = None
     readback: tuple[str, int, str] | None = None
     first_audio_at: int | None = None
     tool_ms: int = 0
@@ -210,17 +134,12 @@ class VoiceSession:
         engine: OrderEngine,
         live: LiveSession,
         lexicon: set[str],
-        *,
-        skus: list[Record] | None = None,
     ) -> None:
         self.ws = ws
         self.engine = engine
         self.live = live
         self.lexicon = lexicon
-        self.skus = skus
         self.turn = VoiceTurn()
-        self.awaiting_quantity: PendingQuantity | None = None
-        self.awaiting_product: PendingProduct | None = None
         self.shown_readback: tuple[str, int] | None = None
         self.snr: float | None = None
         self.speech_end: int | None = None
@@ -348,123 +267,34 @@ class VoiceSession:
             )
             self.shown_readback = None
             self.engine.record_user_turn(text if self.turn.confirmed else "")
-            if waiting := self.awaiting_product:
-                await self._clarify(PRODUCT_NAME_REASK if waiting.size else PRODUCT_REASK)
         await self._tools()
 
     def _order_evidence(self, raw_text: str) -> SpeechEvidence | None:
-        catalog = self.engine.erp.list_skus() if self.skus is None else self.skus
-        text = normalize_voice_numbers(raw_text)
-        waiting = self.awaiting_product
-        reply = waiting.resolve(text, self.engine.pack, catalog) if waiting else None
-        if is_junk(
-            raw_text,
-            self.lexicon,
-            self.snr,
-            language_code=self.turn.input_language,
-            verified_product_reply=reply is not None,
-        ):
+        if is_junk(raw_text, self.lexicon, self.snr, language_code=self.turn.input_language):
             return None
-        awaiting = self.awaiting_quantity
-        evidence = turn_evidence(
-            self.engine,
-            text,
-            uuid4().hex,
-            typed=False,
-            snr_db=self.snr,
-            skus=catalog,
-            awaiting_quantity=awaiting,
+        return SpeechEvidence(
+            transcript=raw_text, turn_id=uuid4().hex, typed=False, snr_db=self.snr
         )
-        if evidence.quantities:
-            self.awaiting_product = None
-            if awaiting and awaiting.sku_id not in evidence.quantities:
-                self.awaiting_quantity = None
-            return evidence
-
-        if waiting and reply:
-            self.awaiting_product = None
-            self.awaiting_quantity = None
-            self.turn.product_reply = reply.sku_id
-            return replace(
-                evidence,
-                transcript=f"{waiting.transcript} {reply.transcript}",
-                quantities={reply.sku_id: waiting.qty},
-            )
-
-        if product := pending_quantity(text, self.engine.pack, catalog):
-            self.awaiting_quantity = product
-            return evidence
-
-        fresh = pending_product(text, self.engine.pack, catalog)
-        if waiting and (is_affirmative(text) or waiting.is_quantity_reply(text, self.engine.pack)):
-            if fresh and (fresh.qty, fresh.unit) != (waiting.qty, waiting.unit):
-                # A conflicting count starts a new request rather than inheriting an old one.
-                self.awaiting_product = fresh
-            return evidence
-        self.awaiting_product = fresh
-        if not (awaiting and awaiting.is_quantity_reply(text, self.engine.pack)):
-            self.awaiting_quantity = None
-        return evidence
-
-    async def _clarify(self, question: str) -> None:
-        self.turn.clarification = question
-        await self.emit("transcript.agent", text=question, final=True)
 
     async def _gate(self, call: types.FunctionCall) -> tuple[types.FunctionCall, dict | None]:
         """Return a failure result when a guard blocks the call, else the call to dispatch."""
         if self.turn.rejected:
             return call, _tool_failure("INVALID_STATE", REASK, f"Say '{REASK}' and nothing else")
-        if self.turn.clarification and call.name != "find_customer":
-            return call, _tool_failure(
-                "INVALID_STATE",
-                self.turn.clarification,
-                f"Say '{self.turn.clarification}' and wait for a new reply.",
-            )
-        if self.turn.evidence and _has_unverified_quantity(call, self.turn.evidence):
-            await self._clarify(QUANTITY_REASK)
-            return call, _tool_failure(
-                "INVALID_STATE",
-                "The rep's transcript does not corroborate the quantity and selling unit.",
-                f"Say '{QUANTITY_REASK}' and wait for a new reply.",
-            )
-        if (
-            call.name == "edit_draft_line"
-            and self.engine.draft is None
-            and self.awaiting_quantity
-            and self.turn.evidence is not None
-            and self.turn.evidence.quantity_for(self.awaiting_quantity.sku_id) is not None
-        ):
-            return call, _tool_failure(
-                "INVALID_STATE",
-                "The rep just supplied the quantity for the first line.",
-                "Use upsert_draft with the previously identified retailer and product "
-                "and the quantity from the rep's latest reply.",
-            )
         if call.name == "confirm_order" and not self.turn.confirmed:
             return call, _tool_failure(
                 "NO_USER_CONFIRMATION",
                 "Read back the current draft and wait for confirmation.",
                 "Call readback first, speak it, and wait for a new direct yes.",
             )
-        query = (call.args or {}).get("query")
-        if call.name == "find_sku" and isinstance(query, str):
-            call = call.model_copy(
-                update={
-                    "args": {
-                        **call.args,
-                        "query": self.turn.product_reply or normalize_voice_numbers(query),
-                    }
-                }
-            )
         return call, None
 
     async def _after(self, call: types.FunctionCall, result: dict) -> None:
         if not result["ok"]:
             return
-        if call.name in ("upsert_draft", "edit_draft_line"):
-            self.awaiting_quantity = None
         data = result["data"]
-        if call.name == "readback":
+        if call.name == "update_order" and data.get("speak"):
+            self.turn.readback = (data["draft_id"], data["version"], str(data["speak"]))
+        elif call.name == "readback":
             self.turn.readback = (data["draft_id"], data["version"], data["speak"])
         elif call.name in ("confirm_order", "undo_order"):
             await self.emit("order.update", order_id=data["order_id"], status=data["status"])
@@ -525,8 +355,9 @@ class VoiceSession:
             and turn.readback[:2] == (draft.id, draft.version)
             and turn.first_audio_at is not None
         ):
-            expected = _readback_words(turn.readback[2])
-            if _readback_words(transcript)[: len(expected)] == expected:
+            pack = self.engine.pack
+            expected = _readback_words(turn.readback[2], pack)
+            if _readback_words(transcript, pack)[: len(expected)] == expected:
                 self.shown_readback = turn.readback[:2]
             else:
                 await self.emit(
@@ -598,11 +429,7 @@ class VoiceSession:
         if content:
             if content.generation_complete:
                 self.turn.generation_done = True
-            if (
-                not self.interrupted
-                and self.turn.evidence is not None
-                and self.turn.clarification is None
-            ):
+            if not self.interrupted and self.turn.evidence is not None:
                 transcription = content.output_transcription
                 if transcription and transcription.text:
                     self.turn.output_parts.append(transcription.text)
@@ -629,7 +456,6 @@ class VoiceSession:
                     if (
                         (self.turn.input_parts or self.turn.evidence is not None)
                         and not self.turn.rejected
-                        and self.turn.clarification is None
                         and (self.turn.answered_tool or not self.turn.generation_done)
                         and not self.turn.output_parts
                         and self.turn.first_audio_at is None

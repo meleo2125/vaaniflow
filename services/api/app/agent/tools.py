@@ -5,8 +5,8 @@ from collections.abc import Callable, Sequence
 
 from google.genai import types
 
-from app.agent.evidence import PendingQuantity, is_undo_request, typed_quantities
-from app.connectors.firestore import Record
+from app.agent.evidence import is_undo_request, typed_quantities
+from app.agent.live import order_tool
 from app.engine.confidence import SpeechEvidence
 from app.engine.drafts import OrderEngine
 from app.tool_models import OpenToolData, ToolFailure
@@ -19,27 +19,15 @@ def turn_evidence(
     *,
     typed: bool = True,
     snr_db: float | None = None,
-    skus: list[Record] | None = None,
-    awaiting_quantity: PendingQuantity | None = None,
 ) -> SpeechEvidence:
-    draft = engine.draft
-    single_line = None
-    if awaiting_quantity is None and draft and len(draft.lines) == 1:
-        line = draft.lines[0]
-        single_line = (line.sku_id, line.unit)
-    catalog = engine.erp.list_skus() if skus is None else skus
-    quantities = typed_quantities(text, engine.pack, catalog, single_line)
-    if awaiting_quantity and not quantities:
-        qty = awaiting_quantity.answer(text, engine.pack)
-        if qty is not None:
-            quantities = {awaiting_quantity.sku_id: qty}
-            text = f"{awaiting_quantity.transcript} {text}"
+    """The rep's own words for one turn. Slate mode leaves quantities to the engine."""
+    quantities: dict[str, int] = {}
+    if order_tool() == "legacy":
+        lines = engine.draft.lines if engine.draft else []
+        single_line = (lines[0].sku_id, lines[0].unit) if len(lines) == 1 else None
+        quantities = typed_quantities(text, engine.pack, engine.erp.list_skus(), single_line)
     return SpeechEvidence(
-        transcript=text,
-        turn_id=turn_id,
-        quantities=quantities,
-        typed=typed,
-        snr_db=snr_db,
+        transcript=text, turn_id=turn_id, quantities=quantities, typed=typed, snr_db=snr_db
     )
 
 

@@ -162,3 +162,32 @@ def test_slate_prompt_lists_ids_and_drops_the_old_steps() -> None:
     assert "SKU-ATTA-10: Atta 10 kg bag [bag] (atta)" in prompt
     assert "update_order once per rep turn" in prompt
     assert "upsert_draft" not in prompt and "find_sku" not in prompt
+
+
+def test_repeating_a_committed_order_is_checked_again_not_replayed(session) -> None:
+    ws, live, project, turn = session
+    turn(FIRST)
+    turn("haan")
+    again = turn(FIRST)
+    data = live.responses["update_order"][-1]["data"]
+    assert data["version"] == 2 and data["requires_approval"] is True
+    assert "speak" not in data and "Confirm karun?" not in shown(again)
+    turn("haan")
+    assert FirestoreConnector(project).get_order("A-1043") is None
+    ws.send_json({"type": "stop"})
+
+
+def test_unrelated_order_after_an_undo_does_not_inherit_the_old_lines(session) -> None:
+    ws, live, project, turn = session
+    turn(FIRST)
+    turn("haan")
+    turn("undo")
+    turn("Verma ji do bag das kilo atta")
+    data = live.responses["update_order"][-1]["data"]
+    assert data["customer"]["customer_id"] == "C-004"
+    assert [(ln["sku_id"], ln["qty"]) for ln in data["lines"]] == [(ATTA, 2)]
+    turn("haan")
+    order = FirestoreConnector(project).get_order("A-1043")
+    assert order is not None and "replaces" not in order and order["customer_id"] == "C-004"
+    assert "replaced_by" not in FirestoreConnector(project).get_order("A-1042")
+    ws.send_json({"type": "stop"})

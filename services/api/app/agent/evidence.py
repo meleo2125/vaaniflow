@@ -1,7 +1,6 @@
 """Corroborate explicit selling quantities without taking values from a tool call."""
 
 import re
-from dataclasses import dataclass
 
 from app.connectors.firestore import Record
 from app.engine.disambiguation import Candidate, ResolutionContext, resolve_entity
@@ -87,116 +86,6 @@ def _resolve_labels(
     if len(choices) == 1 and all(result.decision == "proceed" for result in resolved):
         return next(iter(choices))
     return None
-
-
-@dataclass(frozen=True)
-class PendingQuantity:
-    sku_id: str
-    unit: str
-    size: tuple[str, ...]
-    transcript: str
-
-    def is_quantity_reply(self, text: str, pack: ActionPack) -> bool:
-        return _is_quantity_reply(text, pack, self.unit)
-
-    def answer(self, text: str, pack: ActionPack) -> int | None:
-        words = _answer_words(text)
-        if self.size and words[:2] == self.size and words[2:3] in {("के",), ("ke",)}:
-            words = words[3:]
-        if len(words) != 2 or not words[0].isdecimal() or words[1] not in _units(pack, self.unit):
-            return None
-        limit = pack.lexicon["numbers"]["max_qty_per_line"]
-        assert isinstance(limit, int)
-        if len(words[0]) <= len(str(limit)) and (qty := int(words[0])) <= limit:
-            return qty
-        return None
-
-
-@dataclass(frozen=True)
-class PendingProduct:
-    qty: int
-    unit: str
-    size: tuple[str, ...]
-    transcript: str
-
-    def resolve(self, text: str, pack: ActionPack, skus: list[Record]) -> PendingQuantity | None:
-        words = _quantity_words(text)
-        if self.size and not _package_sizes(words):
-            text = f"{' '.join(self.size)} {text}"
-        product = pending_quantity(text, pack, skus)
-        if product and self.unit == product.unit and (not self.size or self.size == product.size):
-            return product
-        return None
-
-    def is_quantity_reply(self, text: str, pack: ActionPack) -> bool:
-        return _is_quantity_reply(text, pack, self.unit)
-
-
-def _package_sizes(words: tuple[str, ...]) -> set[tuple[str, ...]]:
-    return {
-        (number, "kg")
-        for number, unit in zip(words, words[1:], strict=False)
-        if number.isdecimal() and unit == "kg"
-    }
-
-
-def pending_product(text: str, pack: ActionPack, skus: list[Record]) -> PendingProduct | None:
-    """Keep a single explicitly spoken count separate from an unresolved product."""
-    words = _quantity_words(text)
-    if (
-        "?" in text
-        or "？" in text
-        or set(words[1:]) & _CORRECTIONS
-        or set(words) & {"not", "don", "mat", "मत", "cancel", "undo"}
-    ):
-        return None
-    limit = pack.lexicon["numbers"]["max_qty_per_line"]
-    assert isinstance(limit, int)
-    units = {str(row["unit"]) for row in skus}
-    counts = [
-        (int(number), unit)
-        for number, spoken_unit in zip(words, words[1:], strict=False)
-        if number.isdecimal() and len(number) <= len(str(limit)) and 0 < int(number) <= limit
-        for unit in sorted(units)
-        if spoken_unit in _units(pack, unit)
-    ]
-    sizes = _package_sizes(words)
-    if len(counts) != 1 or len(sizes) > 1:
-        return None
-    qty, unit = counts[0]
-    return PendingProduct(qty, unit, next(iter(sizes), ()), text)
-
-
-def pending_quantity(text: str, pack: ActionPack, skus: list[Record]) -> PendingQuantity | None:
-    """Remember only a clear product independently present in the earlier transcript."""
-    words = _quantity_words(text)
-    candidates = [Candidate.from_catalog(row, "sku_id") for row in skus]
-    spans = set()
-    for candidate in candidates:
-        for name in (candidate.name, *candidate.aliases):
-            label = _quantity_words(name)
-            if label:
-                spans.update(
-                    (start, start + len(label), label)
-                    for start in range(len(words) - len(label) + 1)
-                    if _label_matches(words[start : start + len(label)], label)
-                )
-    # A sized mention covers generic aliases inside it. Separate mentions still count.
-    labels = {
-        label
-        for start, end, label in spans
-        if not any(
-            left <= start and end <= right and right - left > end - start
-            for left, right, _ in spans
-        )
-    }
-    sku_id = _resolve_labels(pack, candidates, labels)
-    if sku_id is None:
-        return None
-    sizes = {size for label in labels for size in _package_sizes(label)}
-    size = next(iter(sizes)) if len(sizes) == 1 else ()
-    unit = next(str(row["unit"]) for row in skus if row["sku_id"] == sku_id)
-    return PendingQuantity(sku_id, unit, size, text)
 
 
 def typed_quantities(

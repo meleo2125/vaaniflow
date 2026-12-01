@@ -7,6 +7,7 @@ rep's own words in the current turn contain that number.
 
 from __future__ import annotations
 
+import re
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
@@ -30,35 +31,71 @@ def _forms(text: str, pack: ActionPack) -> tuple[str, ...]:
     numbers = pack.lexicon["number_words"]
     return tuple(
         phonetic(str(numbers[word]) if isinstance(numbers.get(word), int) else word)
-        for word in map(mass_unit, tokens(text))
+        for word in _words(text)
     )
 
 
-def spoken_counts(text: str, pack: ActionPack) -> set[int]:
-    """Counts in the rep's words. A number before a mass unit is a pack size, not a count."""
-    words = tuple(mass_unit(word) for word in tokens(text))
-    number_words = pack.lexicon["number_words"]
-    ambiguous = pack.lexicon["number_ambiguous"]["needs_unit_after"]
-    assert isinstance(ambiguous, list)
-    needs_unit = set(ambiguous)
-    units = pack.lexicon["units"]
-    unit_words = {
+_NOT_A_COUNT = re.compile(r"[₹$]\s*\d+|(?<!\w)[+−-]\s*\d+|\d+(?:[.,:/–—-]\d+)+|\d+\s*%")
+
+
+def _words(text: str) -> tuple[str, ...]:
+    return tuple(mass_unit(word) for word in tokens(_NOT_A_COUNT.sub(" invalid ", text)))
+
+
+def unit_words(pack: ActionPack, unit: str) -> set[str]:
+    aliases = pack.lexicon["units"].get(unit, [])
+    words = {
         word
-        for unit, aliases in units.items()
         for label in [unit, *(aliases if isinstance(aliases, list) else [])]
         for word in tokens(label)
     }
-    unit_words |= {f"{word}s" for word in unit_words}
-    counts = set()
-    for index, word in enumerate(words):
-        following = words[index + 1] if index + 1 < len(words) else None
+    return words | {f"{word}s" for word in words}
+
+
+@dataclass(frozen=True)
+class Count:
+    index: int
+    value: int
+    after: str | None
+
+
+def counted(text: str, pack: ActionPack) -> list[Count]:
+    """Whole counts in the rep's words, with their word positions.
+
+    A number before a mass unit is a pack size. Amounts, signs, ranges, decimals, compound
+    numbers ("twenty five") and fractions are not whole counts, so they count as nothing.
+    """
+    words = _words(text)
+    number_words = pack.lexicon["number_words"]
+    rules = pack.lexicon["number_ambiguous"]
+    needs_unit, modifiers = set(rules["needs_unit_after"]), set(rules["modifiers"])
+    every_unit = {word for unit in pack.lexicon["units"] for word in unit_words(pack, unit)}
+
+    def number(word: str | None) -> int | None:
+        if word is None:
+            return None
         value = int(word) if word.isdecimal() else number_words.get(word)
-        if not isinstance(value, int) or following == "kg":
+        return value if isinstance(value, int) else None
+
+    counts = []
+    for index, word in enumerate(words):
+        before = words[index - 1] if index else None
+        after = words[index + 1] if index + 1 < len(words) else None
+        value = number(word)
+        if value is None or after == "kg" or "invalid" in (before, after):
             continue
-        if word in needs_unit and following not in unit_words:
+        if number(before) is not None or number(after) is not None:
             continue
-        counts.add(value)
+        if modifiers & {before, after}:
+            continue
+        if word in needs_unit and after not in every_unit:
+            continue
+        counts.append(Count(index, value, after))
     return counts
+
+
+def spoken_counts(text: str, pack: ActionPack) -> set[int]:
+    return {count.value for count in counted(text, pack)}
 
 
 @dataclass(frozen=True)
@@ -121,6 +158,8 @@ class Line:
     unbound: Unbound | None = None
     sku_turn: SpeechEvidence | None = None
     qty_turn: SpeechEvidence | None = None
+    # False when several counts in one turn cannot be tied to this line (fail-safe re-ask).
+    qty_assigned: bool = True
 
     def status(self) -> Literal["ok", "missing_qty", "ambiguous", "not_found", "unbound_qty"]:
         if self.sku_id is None:
@@ -165,7 +204,9 @@ class SlateMerge:
         self.sku_rows = skus
         self.customer_context = customer_context
         self.evidence = evidence
-        self.counts = spoken_counts(evidence.transcript or "", pack)
+        self.counted = counted(evidence.transcript or "", pack)
+        self.counts = {count.value for count in self.counted}
+        self.multi = False
         limit = pack.lexicon["numbers"]["max_qty_per_line"]
         assert isinstance(limit, int)
         self.max_qty = limit
@@ -174,6 +215,7 @@ class SlateMerge:
         slate = self.slate
         slate.unplaced = ()
         slate.record_turn(self.evidence)
+        self.multi = sum(1 for item in patch.items or [] if item.qty) > 1
         if patch.customer is not None:
             self._customer(patch.customer)
         for item in patch.items or []:
@@ -252,6 +294,36 @@ class SlateMerge:
         line = self._qty(line, item)
         slate.lines = [line if ln.key == line.key else ln for ln in slate.lines]
 
+    def _assigned(self, line: Line, item: UpdateItemInput) -> bool:
+        """With several quantities in one turn, each must be the nearest count, followed by the
+        product's own unit word, to where the rep said that product. Otherwise fail safe."""
+        if not self.multi:
+            return True
+        sku = self.skus.get(line.sku_id) if line.sku_id else None
+        ref = item.sku
+        words = (ref.heard if ref.id is not None else ref.query) if ref else None
+        if sku is None or words is None or item.qty is None:
+            return False
+        forms, target = _forms(self.evidence.transcript or "", self.pack), _forms(words, self.pack)
+        start = next(
+            (
+                i
+                for i in range(len(forms) - len(target) + 1)
+                if forms[i : i + len(target)] == target
+            ),
+            None,
+        )
+        if start is None or not target:
+            return False
+        end = start + len(target) - 1
+        units = unit_words(self.pack, str(sku["unit"]))
+        near = sorted(
+            (min(abs(c.index - start), abs(c.index - end)), c.value)
+            for c in self.counted
+            if c.after in units
+        )
+        return bool(near) and near[0][1] == item.qty and (len(near) == 1 or near[0][0] < near[1][0])
+
     def _qty(self, line: Line, item: UpdateItemInput) -> Line:
         sku = self.skus.get(line.sku_id) if line.sku_id else None
         if item.unit is not None and sku is not None and item.unit != sku["unit"]:
@@ -259,9 +331,23 @@ class SlateMerge:
         if item.qty is None:
             return line
         if item.qty == line.qty:
-            return replace(line, unbound=None)
+            if item.qty not in self.counts:
+                return replace(line, unbound=None)
+            # The rep said it again: fresh evidence, so a pending re-ask can clear.
+            return replace(
+                line,
+                unbound=None,
+                qty_turn=self.evidence,
+                qty_assigned=self._assigned(line, item),
+            )
         if item.qty > self.max_qty:
             return replace(line, unbound="limit")
         if item.qty not in self.counts:
             return replace(line, unbound="unheard")
-        return replace(line, qty=item.qty, unbound=None, qty_turn=self.evidence)
+        return replace(
+            line,
+            qty=item.qty,
+            unbound=None,
+            qty_turn=self.evidence,
+            qty_assigned=self._assigned(line, item),
+        )

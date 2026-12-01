@@ -167,6 +167,9 @@ class OrderEngine:
         self.slate = Slate()
         self.committed_slate: tuple[str, Slate] | None = None
         self.replaces: str | None = None
+        self.amending_customer: str | None = None
+        self.last_version = 0
+        self.slate_draft = False
         self.last_user_turn: tuple[datetime, str] | None = None
 
     @_traced
@@ -457,14 +460,16 @@ class OrderEngine:
             )
         customers, skus = self._catalog()
         today = self.clock().date()
-        SlateMerge(
-            self.slate,
-            self.pack,
-            customers,
-            skus,
-            ResolutionContext(route=self.route, day=today, route_day=today),
-            evidence,
-        ).apply(patch)
+        context = ResolutionContext(route=self.route, day=today, route_day=today)
+
+        def merge() -> None:
+            SlateMerge(self.slate, self.pack, customers, skus, context, evidence).apply(patch)
+
+        merge()
+        if self.replaces and patch.customer and self.slate.customer_id != self.amending_customer:
+            # A different retailer is a new order: drop the restored lines and the link.
+            self.slate, self.replaces = Slate(), None
+            merge()
         return ToolSuccess[UpdateOrderData](
             ok=True,
             code="OK",
@@ -566,7 +571,9 @@ class OrderEngine:
             order_lines.append(sku_rows[line.sku_id].order_line(line.sku_id, line.qty))
             sku_evidence[line.sku_id] = line.sku_turn or evidence
             heard = line.qty_turn or evidence
-            qty_evidence[line.sku_id] = replace(heard, quantities={line.sku_id: line.qty})
+            qty_evidence[line.sku_id] = replace(
+                heard, quantities={line.sku_id: line.qty} if line.qty_assigned else {}
+            )
         current = self.draft
         unchanged = (
             current is not None
@@ -574,17 +581,31 @@ class OrderEngine:
             and [(ln.sku_id, ln.qty) for ln in current.lines]
             == [(ln.sku_id, ln.qty) for ln in order_lines]
         )
+        heard_now = {
+            line.sku_id: line.qty
+            for line in slate.lines
+            if line.qty_turn
+            and line.qty_turn.turn_id == evidence.turn_id
+            and line.qty_assigned
+            and line.sku_id
+            and line.qty is not None
+        }
+        reheard = bool(heard_now)
+        checked = replace(evidence, quantities=heard_now)
         if not unchanged:
+            self.slate_draft = True
             self.draft = Draft(
                 id=self.draft_id,
-                version=1 if current is None else current.version + 1,
+                version=max(current.version if current else 0, self.last_version) + 1,
                 customer_id=slate.customer_id,
                 lines=order_lines,
                 customer_evidence=slate.customer_turn or evidence,
                 sku_evidence=sku_evidence,
                 qty_evidence=qty_evidence,
             )
-            self.validate_draft(evidence=evidence)
+            self.validate_draft(evidence=checked)
+        elif reheard:
+            self.validate_draft(evidence=checked)
         draft = self.draft
         assert draft is not None
         validation = draft.validation
@@ -592,7 +613,7 @@ class OrderEngine:
             return data.model_copy(update={"next": "Add the missing details."})
         speak = None
         if (
-            not unchanged
+            (not unchanged or reheard)
             and validation.tier == "T1"
             and not validation.low_confidence_slots
             and not validation.requires_approval
@@ -662,6 +683,9 @@ class OrderEngine:
             self.committed_slate = (data.order_id, self.slate)
             self.slate = Slate()
             self.replaces = None
+            if self.slate_draft:
+                # The next order is a new draft: keep its version moving so no key repeats.
+                self.last_version, self.draft, self.slate_draft = draft.version, None, False
             self._order_changed("confirm_order", data.order_id, data.status, start)
         message = "The order is confirmed."
         if code == "IDEMPOTENT_REPLAY":
@@ -700,9 +724,10 @@ class OrderEngine:
                 "INTERNAL_ERROR": "The reversal could not be verified.",
             }
             return _failure(code, messages[code])
-        if self.committed_slate and self.committed_slate[0] == data.order_id:
+        idle = not (self.slate.customer_id or self.slate.customer_options or self.slate.lines)
+        if idle and self.committed_slate and self.committed_slate[0] == data.order_id:
             self.slate = self.committed_slate[1]
-            self.replaces = data.order_id
+            self.replaces, self.amending_customer = data.order_id, self.slate.customer_id
         self._order_changed("undo_order", data.order_id, data.status, start)
         return ToolSuccess[UndoOrderData](
             ok=True, code="OK", message="The order was undone.", data=data

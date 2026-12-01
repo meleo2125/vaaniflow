@@ -43,6 +43,8 @@ lexicon:
   number_ambiguous:
     # Also ordinary words ("kar do"), so they count as a number only right before a unit word.
     needs_unit_after: [do, "दो"]
+    # A count next to one of these is a fraction, decimal, sign or larger compound number.
+    modifiers: [minus, negative, point, decimal, half, adha, aadha, thousand, lakh, crore, hazaar, hajar, "डेढ़", "ढाई", "आधा", "हजार", "हज़ार", "दशमलव"]
   # Spoken count words the engine looks for in the rep's own transcript before it accepts a quantity.
   number_words:
     ek: 1

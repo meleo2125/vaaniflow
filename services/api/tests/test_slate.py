@@ -34,8 +34,13 @@ class Rep:
         self.engine = engine
         self.turns = count(1)
 
-    def says(self, text: str, patch: dict[str, object] | None = None):
-        evidence = SpeechEvidence(transcript=text, turn_id=f"t{next(self.turns)}", typed=True)
+    def says(self, text: str, patch: dict[str, object] | None = None, *, voice: bool = False):
+        evidence = SpeechEvidence(
+            transcript=text,
+            turn_id=f"t{next(self.turns)}",
+            typed=not voice,
+            snr_db=20.0 if voice else None,
+        )
         self.engine.record_user_turn("")
         return self.engine.update_order(patch or {}, evidence=evidence)
 
@@ -326,3 +331,40 @@ def test_quantity_limit_is_enforced(rep: Rep) -> None:
         {"customer": {"query": "Sharma ji"}, "items": [item("10 kilo atta", 900)]},
     )
     assert result.data.lines[0].status == "unbound_qty"
+
+
+# Review findings: a repeated quantity must reach re-validation; counts must stay on their line.
+def test_repeating_an_anomalous_quantity_clears_the_re_ask(rep: Rep) -> None:
+    first = rep.says(
+        "Sharma ji 100 bag das kilo atta",
+        {"customer": {"query": "Sharma ji"}, "items": [item("10 kilo atta", 100, unit="bag")]},
+        voice=True,
+    )
+    assert [slot["slot"] for slot in first.data.low_confidence_slots] == ["qty"]
+    again = rep.says("100 bag", {"items": [{"qty": 100, "unit": "bag"}]}, voice=True)
+    assert again.data.low_confidence_slots == []
+    assert again.data.requires_approval is True and again.data.speak is None
+
+
+def test_counts_swapped_between_two_lines_are_not_corroborated(rep: Rep) -> None:
+    result = rep.says(
+        "Sharma ji das bag Parle-G aur paanch bag chawal",
+        {
+            "customer": {"query": "Sharma ji"},
+            "items": [item("Parle-G", 5, unit="case"), item("chawal", 10, unit="bag")],
+        },
+    )
+    assert result.data.speak is None
+    assert {slot["sku_id"] for slot in result.data.low_confidence_slots} >= {PARLE, "SKU-RICE-25"}
+
+
+def test_two_lines_with_counts_next_to_their_own_products_read_back(rep: Rep) -> None:
+    result = rep.says(
+        "Sharma ji teen bag chawal aur do case Parle-G",
+        {
+            "customer": {"query": "Sharma ji"},
+            "items": [item("chawal", 3, unit="bag"), item("Parle-G", 2, unit="case")],
+        },
+    )
+    assert result.data.low_confidence_slots == []
+    assert result.data.speak is not None
