@@ -33,6 +33,7 @@ function play(session, pcm) {
   if (session.pushToTalk && session.pressed) return
   if (session.replyFrom) {
     log(`Last voiced chunk to first received audio: ${Date.now() - session.replyFrom} ms`)
+    session.audibleFor = session.replyFrom
     session.replyFrom = 0
   }
   const input = new DataView(pcm)
@@ -44,6 +45,17 @@ function play(session, pcm) {
   source.connect(session.playback.destination)
   const start = Math.max(session.playAt, session.playback.currentTime + .02)
   source.start(start)
+  if (session.audibleFor) {
+    // Both timestamps use this browser's clock, so the server needs no clock correction.
+    const latency = session.playback.outputLatency ?? session.playback.baseLatency
+    send(session, {
+      type: 'audio.started',
+      client_ts: Date.now() + Math.round((start - session.playback.currentTime) * 1000),
+      last_voiced_ts: session.audibleFor,
+      ...(Number.isFinite(latency) ? { output_latency_ms: Math.round(latency * 1000) } : {}),
+    })
+    session.audibleFor = 0
+  }
   session.playAt = start + buffer.duration
   session.sources.add(source)
   source.onended = () => session.sources.delete(source)

@@ -67,3 +67,37 @@ test('hold-to-talk sends silence outside the press and ends the held turn on rel
   const events = sent.filter((frame) => typeof frame === 'string').map((frame) => JSON.parse(frame))
   assert.equal(events.filter((event) => event.type === 'speech_end').length, 1)
 })
+
+test('the first scheduled reply audio reports audible start on the browser clock', () => {
+  const sent: string[] = []
+  const element = () => ({ textContent: '', addEventListener() {}, setAttribute() {}, append() {} })
+  const context = createContext({
+    document: { getElementById: () => element(), createElement: () => element() },
+    window: { addEventListener() {} },
+    WebSocket: { OPEN: 1 },
+    ArrayBuffer,
+    DataView,
+    session: {
+      pushToTalk: false, pressed: false, sources: new Set(), playAt: 0, replyFrom: 0,
+      socket: { readyState: 1, send: (frame: string) => sent.push(frame) },
+      playback: {
+        currentTime: 2, outputLatency: 0.024, destination: {},
+        createBuffer: (_channels: number, length: number) => ({
+          duration: length / 24000, getChannelData: () => new Float32Array(length),
+        }),
+        createBufferSource: () => ({ connect() {}, start() {} }),
+      },
+    },
+  })
+  runInContext(readFileSync(new URL('../public/voice-check.js', import.meta.url), 'utf8'), context)
+  runInContext(`
+    session.replyFrom = Date.now() - 900
+    play(session, new ArrayBuffer(480))
+    play(session, new ArrayBuffer(480))
+  `, context)
+  const started = sent.map((frame) => JSON.parse(frame)).filter((event) => event.type === 'audio.started')
+  assert.equal(started.length, 1)
+  assert.equal(typeof started[0].client_ts, 'number')
+  assert.ok(started[0].client_ts - started[0].last_voiced_ts >= 900)
+  assert.equal(started[0].output_latency_ms, 24)
+})
