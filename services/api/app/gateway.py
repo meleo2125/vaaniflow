@@ -20,6 +20,7 @@ from app.agent.prompt import build_prompt
 from app.agent.tools import dispatch, turn_evidence
 from app.connectors.firestore import FirestoreConnector
 from app.engine.drafts import OrderEngine
+from app.engine.trace import TraceWriter
 from app.packs import load_pack
 
 router = APIRouter()
@@ -275,6 +276,7 @@ async def rep_socket(ws: WebSocket) -> None:
         await ws.close(code=1011)
         return
     client: Client | None = None
+    traces: TraceWriter | None = None
     try:
         start = await _frame(ws)
         if start.get("type") != "start" or start.get("pack") != PACK or start.get("rep_id") != REP:
@@ -285,6 +287,7 @@ async def rep_socket(ws: WebSocket) -> None:
         project = os.getenv("GCP_PROJECT_ID") or "demo-no-project"
         client = Client(project=project)
         erp = FirestoreConnector(project, client=client)
+        traces = TraceWriter()
         engine = OrderEngine(
             erp,
             pack,
@@ -293,6 +296,7 @@ async def rep_socket(ws: WebSocket) -> None:
             route=ROUTE,
             firestore=client,
             rep_id=REP,
+            emit_trace=traces.emit,
         )
         customers, skus = await asyncio.gather(
             asyncio.to_thread(erp.list_customers),
@@ -326,5 +330,7 @@ async def rep_socket(ws: WebSocket) -> None:
         except (WebSocketDisconnect, RuntimeError):
             pass
     finally:
+        if traces is not None:
+            await asyncio.to_thread(traces.close)
         if client is not None:
             await asyncio.to_thread(client.close)
