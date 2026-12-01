@@ -301,9 +301,8 @@ async def rep_socket(ws: WebSocket) -> None:
             )
             await ws.close(code=1011)
             return
-        route_customers = ", ".join(
-            str(row["name"]) for row in customers if row.get("route") == ROUTE
-        )
+        local_customers = [row for row in customers if row.get("route") == ROUTE]
+        route_customers = ", ".join(str(row["name"]) for row in local_customers)
         voice = start.get("device") == "voice-preview"
         prompt = build_prompt(
             pack, datetime.now(ZoneInfo("Asia/Kolkata")), route_customers, voice=voice

@@ -75,7 +75,12 @@ async def receive_typed_turn(live: LiveSession) -> AsyncIterator[types.LiveServe
         stream = _tool_follow_up(live)
 
 
-def live_config(pack: ActionPack, prompt: str, *, voice: bool = False) -> types.LiveConnectConfig:
+def live_config(
+    pack: ActionPack,
+    prompt: str,
+    *,
+    voice: bool = False,
+) -> types.LiveConnectConfig:
     declarations = [
         types.FunctionDeclaration(
             name=declaration.name,
@@ -87,7 +92,23 @@ def live_config(pack: ActionPack, prompt: str, *, voice: bool = False) -> types.
     ]
     return types.LiveConnectConfig(
         response_modalities=[types.Modality.AUDIO],
-        input_audio_transcription=types.AudioTranscriptionConfig() if voice else None,
+        input_audio_transcription=(
+            types.AudioTranscriptionConfig(
+                language_codes=["hi-IN", "en-IN", "ta-IN"],
+                mode=types.AudioTranscriptionConfigMode.VERBATIM,
+            )
+            if voice
+            else None
+        ),
+        realtime_input_config=(
+            types.RealtimeInputConfig(
+                automatic_activity_detection=types.AutomaticActivityDetection(
+                    silence_duration_ms=700,
+                ),
+            )
+            if voice
+            else None
+        ),
         output_audio_transcription=types.AudioTranscriptionConfig(),
         system_instruction=prompt,
         tools=[types.Tool(function_declarations=declarations)],
@@ -96,7 +117,11 @@ def live_config(pack: ActionPack, prompt: str, *, voice: bool = False) -> types.
 
 @asynccontextmanager
 async def open_live(
-    model: str, pack: ActionPack, prompt: str, *, voice: bool = False
+    model: str,
+    pack: ActionPack,
+    prompt: str,
+    *,
+    voice: bool = False,
 ) -> AsyncIterator[LiveSession]:
     async with genai.Client(http_options=types.HttpOptions(api_version="v1beta")).aio as client:
         async with client.live.connect(

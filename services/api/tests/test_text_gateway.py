@@ -38,6 +38,8 @@ def test_typed_hinglish_confirmation_is_unambiguous(text: str, expected: bool) -
     [
         ("Sharma ji 5 bag 10 kilo atta aur 2 case Parle-G", None, {ATTA: 5, "SKU-PARLEG-12": 2}),
         ("5 bag atta", None, {}),
+        ("Sharma General Store, 5 bags of 10 kg atta", None, {ATTA: 5}),
+        ("शर्मा जी के लिए 5 बैग 10 किलो आटा", None, {ATTA: 5}),
         ("-5 bag 10 kilo atta", None, {}),
         ("2.5 bag 10 kilo atta", None, {}),
         ("5-10 bag 10 kilo atta", None, {}),

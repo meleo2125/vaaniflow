@@ -4,7 +4,7 @@ import asyncio
 import json
 import re
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import isfinite
 from time import monotonic, time_ns
 from uuid import uuid4
@@ -12,7 +12,13 @@ from uuid import uuid4
 from fastapi import WebSocket, WebSocketDisconnect
 from google.genai import types
 
-from app.agent.evidence import is_affirmative
+from app.agent.evidence import (
+    PendingProduct,
+    PendingQuantity,
+    is_affirmative,
+    pending_product,
+    pending_quantity,
+)
 from app.agent.live import LiveSession
 from app.agent.tools import dispatch, turn_evidence
 from app.connectors.firestore import Record
@@ -21,6 +27,9 @@ from app.engine.drafts import OrderEngine
 from app.engine.matching import phonetic, tokens
 
 REASK = "Awaaz clear nahi aayi, dobara bolna?"
+QUANTITY_REASK = "Kitne bag ya case chahiye? Quantity aur unit dobara boliye."
+PRODUCT_REASK = "Kaunsa product chahiye? Product ka naam aur pack size boliye."
+PRODUCT_NAME_REASK = "Kaunsa product chahiye? Sirf product ka naam boliye."
 # D-52 uses explicit pack and command vocabulary. Filler words are deliberately absent.
 COMMANDS = frozenset(
     "order likh likho confirm confirmation undo cancel wapas dobara nahi nahin nhi no na "
@@ -59,7 +68,8 @@ NUMBER_MODIFIERS = frozenset(
     "hundred thousand lakh crore sau hazaar adha aadha डेढ़ ढाई आधा सौ हजार हज़ार "
     "दशमलव முப்பது நூறு ஆயிரம்".split()
 )
-NON_HINGLISH = frozenset("¿¡ñőű")
+NON_HINGLISH = frozenset("¿¡ñőűãõçè")
+SUPPORTED_INPUT_LANGUAGES = frozenset({"hi", "en", "ta", "und", "mul"})
 
 # A tool can arrive before the independent ASR stream completes. Fail closed if it never does.
 TRANSCRIPT_WAIT_SECONDS = 3
@@ -68,6 +78,9 @@ TRANSCRIPT_WAIT_SECONDS = 3
 def normalize_voice_numbers(text: str) -> str:
     def replace(match: re.Match[str]) -> str:
         before = tokens(text[: match.start()])
+        word = match[0].casefold()
+        if word in {"do", "दो"} and before[-1:] in {("kar",), ("कर",), ("likh",), ("लिख",)}:
+            return match[0]
         after = tokens(text[match.end() :])
         neighbors = before[-1:] + after[:1]
         if any(
@@ -75,12 +88,26 @@ def normalize_voice_numbers(text: str) -> str:
             for word in neighbors
         ):
             return "invalidnumber"
-        return NUMBER_WORDS.get(match[0].casefold(), match[0])
+        return NUMBER_WORDS.get(word, match[0])
 
     return NUMBER_PATTERN.sub(replace, text)
 
 
-def is_junk(text: str, lexicon: set[str], snr_db: float | None) -> bool:
+def _base_language(code: str | None) -> str:
+    return (code or "").lower().split("-")[0]
+
+
+def is_junk(
+    text: str,
+    lexicon: set[str],
+    snr_db: float | None,
+    *,
+    language_code: str | None = None,
+    verified_product_reply: bool = False,
+) -> bool:
+    language = _base_language(language_code)
+    if language and language not in SUPPORTED_INPUT_LANGUAGES:
+        return True
     if snr_db is not None and snr_db < 5:  # D-52
         return True
     for char in unicodedata.normalize("NFKC", text).casefold():
@@ -92,10 +119,13 @@ def is_junk(text: str, lexicon: set[str], snr_db: float | None) -> bool:
     words = tokens(text)
     if len(words) == 1:
         word = words[0]
-        return not (word.isdecimal() or word in YES_NO or word in NUMBER_WORDS)
+        return not (
+            verified_product_reply or word.isdecimal() or word in YES_NO or word in NUMBER_WORDS
+        )
     phonetics = {phonetic(word) for word in lexicon}
     return not any(
-        word in COMMANDS or word in lexicon or phonetic(word) in phonetics for word in words
+        word in COMMANDS or word.removesuffix("s") in lexicon or phonetic(word) in phonetics
+        for word in words
     )
 
 
@@ -112,12 +142,32 @@ def voice_lexicon(engine: OrderEngine, customers: list[Record], skus: list[Recor
     return {word for label in labels for word in tokens(label) if any(c.isalpha() for c in word)}
 
 
+def _has_unverified_quantity(call: types.FunctionCall, evidence: SpeechEvidence) -> bool:
+    args = call.args or {}
+    if call.name == "upsert_draft":
+        lines = args.get("lines")
+        lines = lines if isinstance(lines, list) else []
+    elif call.name == "edit_draft_line":
+        lines = [args]
+    else:
+        return False
+    return any(
+        isinstance(line, dict)
+        and isinstance(sku := line.get("sku_id"), str)
+        and type(qty := line.get("qty")) is int
+        and evidence.quantity_for(sku) != qty
+        for line in lines
+    )
+
+
 def _tool_failure(code: str, message: str, next_hint: str) -> dict:
     return {"ok": False, "code": code, "message": message, "data": {"next": next_hint}}
 
 
 def language_hint(text: str, provider_code: str | None) -> str:
-    code = (provider_code or "").split("-")[0].lower()
+    code = _base_language(provider_code)
+    if code and code not in SUPPORTED_INPUT_LANGUAGES:
+        return code
     if code == "ta" or any("\u0b80" <= char <= "\u0bff" for char in text):
         return "ta-en"
     if code == "hi" or any("\u0900" <= char <= "\u097f" for char in text):
@@ -133,11 +183,19 @@ def _readback_words(text: str) -> tuple[str, ...]:
 @dataclass
 class VoiceTurn:
     input_parts: list[str] = field(default_factory=list)
+    input_finished: bool | None = None
+    input_language: str | None = None
+    generation_done: bool = False
+    reply_started: bool = False
+    answered_tool: bool = False
+    waiting_for_follow_up: bool = False
     output_parts: list[str] = field(default_factory=list)
     pending: list[types.FunctionCall] = field(default_factory=list)
     evidence: SpeechEvidence | None = None
     rejected: bool = False
     confirmed: bool = False
+    clarification: str | None = None
+    product_reply: str | None = None
     readback: tuple[str, int, str] | None = None
     first_audio_at: int | None = None
     tool_ms: int = 0
@@ -159,20 +217,24 @@ class VoiceSession:
         self.lexicon = lexicon
         self.skus = skus
         self.turn = VoiceTurn()
+        self.awaiting_quantity: PendingQuantity | None = None
+        self.awaiting_product: PendingProduct | None = None
         self.shown_readback: tuple[str, int] | None = None
         self.snr: float | None = None
         self.speech_end: int | None = None
         self.engine_lock = asyncio.Lock()
+        self.turn_lock = asyncio.Lock()
         self.interrupted = False
 
     async def emit(self, kind: str, **fields: object) -> None:
         await self.ws.send_json({"type": kind, **fields})
 
-    async def _reject(self) -> None:
+    async def _reject(self, *, notify: bool = True) -> None:
         self.turn.rejected = True
         self.shown_readback = None
         self.engine.record_user_turn("")
-        await self.emit("transcript.agent", text=REASK, final=True)
+        if notify:
+            await self.emit("transcript.agent", text=REASK, final=True)
         await asyncio.to_thread(
             self.engine.emit_trace,
             self.engine.session_id,
@@ -185,43 +247,130 @@ class VoiceSession:
         )
 
     async def _input(self, transcription: types.Transcription) -> None:
+        if (
+            self.turn.waiting_for_follow_up
+            and self.turn.evidence is not None
+            and transcription.text
+        ):
+            self.turn = VoiceTurn()
+            self.speech_end = None
         if self.turn.evidence is not None or self.turn.rejected:
             return
         if transcription.text:
             self.turn.input_parts.append(transcription.text)
+        self.turn.input_finished = transcription.finished
+        self.turn.input_language = transcription.language_code or self.turn.input_language
+        if transcription.finished is True:
+            await self._finalize_input()
+        elif not await self._finalize_unmarked_input():
+            await self._emit_input(final=False)
+
+    async def _emit_input(self, *, final: bool) -> str:
         text = "".join(self.turn.input_parts).strip()
-        final = transcription.finished is True
         if text:
             await self.emit(
                 "transcript.user",
                 text=text,
                 final=final,
-                lang=language_hint(text, transcription.language_code),
+                lang=language_hint(text, self.turn.input_language),
             )
-        if not final:
-            return
+        return text
+
+    async def _finalize_unmarked_input(self, *, complete: bool = False) -> bool:
+        # Native Live can leave finished unset. Pair its non-interim transcript with
+        # the microphone's end-of-speech signal before treating it as a rep turn.
+        if (
+            self.turn.evidence is not None
+            or self.turn.rejected
+            or not self.turn.input_parts
+            or self.turn.input_finished is not None
+            or self.speech_end is None
+            or not (complete or self.turn.pending or self.turn.reply_started)
+        ):
+            return False
+        await self._finalize_input()
+        return True
+
+    async def _on_speech_end(self, client_ts: int) -> None:
+        async with self.turn_lock:
+            self.speech_end = client_ts
+            await self._finalize_unmarked_input()
+
+    async def _finalize_input(self) -> None:
+        text = await self._emit_input(final=True)
         await self.emit("state", value="thinking")
-        if is_junk(text, self.lexicon, self.snr):
+        async with self.engine_lock:
+            self.turn.evidence = await asyncio.to_thread(self._order_evidence, text)
+        if self.turn.evidence is None:
             await self._reject()
         else:
             draft = self.engine.draft
             self.turn.confirmed = bool(
                 draft and self.shown_readback == (draft.id, draft.version) and is_affirmative(text)
             )
-            # A new input consumes the previous read-back, including when it edits the draft.
             self.shown_readback = None
             self.engine.record_user_turn(text if self.turn.confirmed else "")
-            async with self.engine_lock:
-                self.turn.evidence = await asyncio.to_thread(
-                    turn_evidence,
-                    self.engine,
-                    normalize_voice_numbers(text),
-                    uuid4().hex,
-                    typed=False,
-                    snr_db=self.snr,
-                    skus=self.skus,
-                )
+            if waiting := self.awaiting_product:
+                await self._clarify(PRODUCT_NAME_REASK if waiting.size else PRODUCT_REASK)
         await self._tools()
+
+    def _order_evidence(self, raw_text: str) -> SpeechEvidence | None:
+        catalog = self.engine.erp.list_skus() if self.skus is None else self.skus
+        text = normalize_voice_numbers(raw_text)
+        waiting = self.awaiting_product
+        reply = waiting.resolve(text, self.engine.pack, catalog) if waiting else None
+        if is_junk(
+            raw_text,
+            self.lexicon,
+            self.snr,
+            language_code=self.turn.input_language,
+            verified_product_reply=reply is not None,
+        ):
+            return None
+        awaiting = self.awaiting_quantity
+        evidence = turn_evidence(
+            self.engine,
+            text,
+            uuid4().hex,
+            typed=False,
+            snr_db=self.snr,
+            skus=catalog,
+            awaiting_quantity=awaiting,
+        )
+        if evidence.quantities:
+            self.awaiting_product = None
+            if awaiting and awaiting.sku_id not in evidence.quantities:
+                self.awaiting_quantity = None
+            return evidence
+
+        if waiting and reply:
+            self.awaiting_product = None
+            self.awaiting_quantity = None
+            self.turn.product_reply = reply.sku_id
+            return replace(
+                evidence,
+                transcript=f"{waiting.transcript} {reply.transcript}",
+                quantities={reply.sku_id: waiting.qty},
+            )
+
+        if product := pending_quantity(text, self.engine.pack, catalog):
+            self.awaiting_quantity = product
+            return evidence
+
+        fresh = pending_product(text, self.engine.pack, catalog)
+        if waiting and (is_affirmative(text) or waiting.is_quantity_reply(text, self.engine.pack)):
+            if fresh and (fresh.qty, fresh.unit) != (waiting.qty, waiting.unit):
+                # A conflicting count starts a new request rather than inheriting an old one.
+                self.awaiting_product = fresh
+            return evidence
+        self.awaiting_product = fresh
+        if not (awaiting and awaiting.is_quantity_reply(text, self.engine.pack)):
+            self.awaiting_quantity = None
+        return evidence
+
+    async def _clarify(self, question: str) -> None:
+        self.turn.clarification = question
+        await self.emit("transcript.agent", text=question, final=True)
 
     async def _tools(self) -> None:
         if not self.turn.rejected and self.turn.evidence is None:
@@ -232,6 +381,32 @@ class VoiceSession:
             start = monotonic()
             if self.turn.rejected:
                 result = _tool_failure("INVALID_STATE", REASK, f"Say '{REASK}' and nothing else")
+            elif self.turn.clarification and call.name != "find_customer":
+                result = _tool_failure(
+                    "INVALID_STATE",
+                    self.turn.clarification,
+                    f"Say '{self.turn.clarification}' and wait for a new reply.",
+                )
+            elif self.turn.evidence and _has_unverified_quantity(call, self.turn.evidence):
+                await self._clarify(QUANTITY_REASK)
+                result = _tool_failure(
+                    "INVALID_STATE",
+                    "The rep's transcript does not corroborate the quantity and selling unit.",
+                    f"Say '{QUANTITY_REASK}' and wait for a new reply.",
+                )
+            elif (
+                call.name == "edit_draft_line"
+                and self.engine.draft is None
+                and self.awaiting_quantity
+                and self.turn.evidence is not None
+                and self.turn.evidence.quantity_for(self.awaiting_quantity.sku_id) is not None
+            ):
+                result = _tool_failure(
+                    "INVALID_STATE",
+                    "The rep just supplied the quantity for the first line.",
+                    "Use upsert_draft with the previously identified retailer and product "
+                    "and the quantity from the rep's latest reply.",
+                )
             elif call.name == "confirm_order" and not self.turn.confirmed:
                 result = _tool_failure(
                     "NO_USER_CONFIRMATION",
@@ -242,7 +417,12 @@ class VoiceSession:
                 query = (call.args or {}).get("query")
                 if call.name == "find_sku" and isinstance(query, str):
                     call = call.model_copy(
-                        update={"args": {**call.args, "query": normalize_voice_numbers(query)}}
+                        update={
+                            "args": {
+                                **call.args,
+                                "query": self.turn.product_reply or normalize_voice_numbers(query),
+                            }
+                        }
                     )
                 async with self.engine_lock:
                     result = await asyncio.to_thread(
@@ -250,6 +430,8 @@ class VoiceSession:
                     )
             self.turn.tool_ms += int((monotonic() - start) * 1000)
             if result["ok"]:
+                if call.name in ("upsert_draft", "edit_draft_line"):
+                    self.awaiting_quantity = None
                 data = result["data"]
                 if call.name == "readback":
                     self.turn.readback = (data["draft_id"], data["version"], data["speak"])
@@ -259,6 +441,7 @@ class VoiceSession:
                     )
             responses.append(types.FunctionResponse(id=call.id, name=call.name, response=result))
         if responses:
+            self.turn.answered_tool = True
             await self.live.send_tool_response(function_responses=responses)
 
     async def _finish(self) -> None:
@@ -283,15 +466,23 @@ class VoiceSession:
                     message="The spoken read-back was incomplete. Ask to hear the order again.",
                 )
         speech_end, self.speech_end = self.speech_end, None
-        if turn.first_audio_at is not None and speech_end is not None:
+        if (
+            turn.first_audio_at is not None
+            and speech_end is not None
+            and turn.first_audio_at >= speech_end
+        ):
             await self.emit(
                 "latency",
-                first_audio_ms=max(0, turn.first_audio_at - speech_end),
+                first_audio_ms=turn.first_audio_at - speech_end,
                 tool_ms_total=turn.tool_ms,
             )
         await self.emit("state", value="listening")
 
     async def on_message(self, message: types.LiveServerMessage) -> None:
+        async with self.turn_lock:
+            await self._process_message(message)
+
+    async def _process_message(self, message: types.LiveServerMessage) -> None:
         content = message.server_content
         if content and content.interrupted:
             await self.emit("audio.flush")
@@ -304,10 +495,25 @@ class VoiceSession:
             self.turn.pending = [call for call in self.turn.pending if call.id not in ids]
         if message.tool_call:
             self.turn.pending.extend(message.tool_call.function_calls or [])
+        parts = content.model_turn.parts if content and content.model_turn else None
+        if (
+            content
+            and not self.interrupted
+            and (content.output_transcription or any(part.inline_data for part in parts or []))
+        ):
+            self.turn.reply_started = True
+        if content and content.input_transcription:
+            await self._input(content.input_transcription)
+        elif message.tool_call or self.turn.reply_started:
+            await self._finalize_unmarked_input()
         if content:
-            if content.input_transcription:
-                await self._input(content.input_transcription)
-            if not self.interrupted and self.turn.evidence is not None:
+            if content.generation_complete:
+                self.turn.generation_done = True
+            if (
+                not self.interrupted
+                and self.turn.evidence is not None
+                and self.turn.clarification is None
+            ):
                 transcription = content.output_transcription
                 if transcription and transcription.text:
                     self.turn.output_parts.append(transcription.text)
@@ -316,7 +522,6 @@ class VoiceSession:
                         text="".join(self.turn.output_parts).strip(),
                         final=False,
                     )
-                parts = content.model_turn.parts if content.model_turn else None
                 for part in parts or []:
                     blob = part.inline_data
                     if blob and blob.data and (blob.mime_type or "").startswith("audio/pcm"):
@@ -332,7 +537,25 @@ class VoiceSession:
                     self.interrupted = False
                     await self.emit("state", value="listening")
                 elif not self.turn.pending:
-                    await self._finish()
+                    if (
+                        (self.turn.input_parts or self.turn.evidence is not None)
+                        and not self.turn.rejected
+                        and self.turn.clarification is None
+                        and (self.turn.answered_tool or not self.turn.generation_done)
+                        and not self.turn.output_parts
+                        and self.turn.first_audio_at is None
+                        and content.interaction_status is None
+                        and content.turn_complete_reason
+                        in (
+                            None,
+                            types.TurnCompleteReason.TURN_COMPLETE_REASON_UNSPECIFIED,
+                        )
+                    ):
+                        # Legacy Live can send an empty completion between tool batches.
+                        self.turn.waiting_for_follow_up = True
+                    else:
+                        await self._finalize_unmarked_input(complete=True)
+                        await self._finish()
         await self._tools()
 
     async def _receive_live(self) -> None:
@@ -347,8 +570,10 @@ class VoiceSession:
                     timeout = max(0, deadline - monotonic()) if deadline is not None else None
                     done, _ = await asyncio.wait({pending}, timeout=timeout)
                     if not done:
-                        await self._reject()
-                        await self._tools()
+                        async with self.turn_lock:
+                            if self.turn.pending:
+                                await self._reject(notify=self.speech_end is not None)
+                                await self._tools()
                         deadline = None
                     message = await pending
                     if message is None:
@@ -393,7 +618,7 @@ class VoiceSession:
                 case "speech_end":
                     timestamp = event.get("client_ts")
                     if type(timestamp) is int:
-                        self.speech_end = timestamp
+                        await self._on_speech_end(timestamp)
                 case "undo":
                     args = {key: value for key, value in event.items() if key != "type"}
                     async with self.engine_lock:

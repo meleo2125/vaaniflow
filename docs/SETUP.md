@@ -54,6 +54,10 @@ Start the API with `LIVE_MODEL`, `DEMO_TOKEN`, and the Gemini credential in its 
 If the emulator was restarted without saved data, seed the empty project before connecting. From `services/api`, run `FIRESTORE_EMULATOR_HOST=127.0.0.1:8081 uv run python ../../scripts/seed.py --project demo-no-project` for the default local demo project.
 
 Open `http://localhost:5173/rep`, enter the demo token, and start a typed session. On the baseline seed, type “Sharma ji 5 bag 10 kilo atta”. After the read-back, type “nahi, 6 bag”. After the updated read-back, type “haan”. A successful run displays the verified order ID and shows the order in `/erp`.
+### Local voice preview
+
+Open `http://localhost:5173/voice-check.html` with `npm run dev` and click **Start microphone**. Vite uses `DEMO_TOKEN` from its process environment or the repository-root `.env` for the local WebSocket proxy. Start the API with the same value, for example by adding `--env-file ../../.env` to the Uvicorn command from `services/api`. Restart both servers after changing the value. For a noisy room, select **Hold-to-talk mode** before starting. Hold the button while speaking and release when finished. The browser sends silence outside each press.
+
 Mic access in the browser requires HTTPS or `localhost`. For a phone test use the tunnel or the Cloud Run URL.
 
 ## 4. Gemini access

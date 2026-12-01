@@ -26,7 +26,13 @@ def build_prompt(
 
 VOICE DEMO
 - Send the product size in the SKU query when spoken. Use the exact integer selling quantity
-  spoken for each item. Never guess a quantity or money value.
+  spoken for each item. "5 kg" is a product size and does not supply five bags. A bare
+  number does not specify a selling unit. Ask for the missing quantity or unit without
+  proposing a quantity. A count and pack size alone do not name a product. Ask for the
+  product name without proposing one. A short product answer can complete a count and pack
+  size already spoken. Use find_sku to resolve the variant. Never guess a quantity or money value.
+- A quantity-and-unit answer can complete the preceding clear product. For the first line,
+  use upsert_draft with the retailer and product already identified, plus the new quantity.
 - For an interrupted single-item read-back and a quantity correction, edit the current draft,
   validate it and read it back again before asking for confirmation.
 - Speak the readback tool's speak field verbatim, with all quantities and the total, then ask

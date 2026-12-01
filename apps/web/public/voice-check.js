@@ -1,7 +1,12 @@
 const element = (id) => document.getElementById(id)
 const rep = 'R-01'
 const pack = 'distributor_orders'
-const reask = 'Awaaz clear nahi aayi, dobara bolna?'
+const localQuestions = new Map([
+  ['Awaaz clear nahi aayi, dobara bolna?', 'आवाज़ क्लियर नहीं आई, दोबारा बोलना?'],
+  ['Kaunsa product chahiye? Sirf product ka naam boliye.', 'कौन सा प्रोडक्ट चाहिए? सिर्फ प्रोडक्ट का नाम बोलिए।'],
+  ['Kaunsa product chahiye? Product ka naam aur pack size boliye.', 'कौन सा प्रोडक्ट चाहिए? प्रोडक्ट का नाम और पैक साइज़ बोलिए।'],
+  ['Kitne bag ya case chahiye? Quantity aur unit dobara boliye.', 'कितने बैग या केस चाहिए? संख्या और यूनिट दोबारा बोलिए।'],
+])
 let active
 
 function log(text) {
@@ -25,11 +30,10 @@ function flush(session) {
 
 function play(session, pcm) {
   if (!pcm.byteLength || pcm.byteLength % 2) return
-  if (!session.hasAudio) {
-    session.hasAudio = true
-    if (session.lastVoiced) {
-      log(`Last voiced chunk to first received audio: ${Date.now() - session.lastVoiced} ms`)
-    }
+  if (session.pushToTalk && session.pressed) return
+  if (session.replyFrom) {
+    log(`Last voiced chunk to first received audio: ${Date.now() - session.replyFrom} ms`)
+    session.replyFrom = 0
   }
   const input = new DataView(pcm)
   const buffer = session.playback.createBuffer(1, pcm.byteLength / 2, 24000)
@@ -45,32 +49,87 @@ function play(session, pcm) {
   source.onended = () => session.sources.delete(source)
 }
 
-function capture(session, { pcm, rms }) {
-  if (!session.ready) return
-  const now = Date.now()
-  // Reuse the SP1 adaptive noise floor and silence wait. All PCM frames reach Gemini.
-  session.floor = Math.max(.0001, rms < session.floor
-    ? rms : session.floor + (rms - session.floor) * .003)
-  if (rms > Math.max(.01, session.floor * 2.5)) {
-    if (!session.speaking) {
-      session.hasAudio = false
-      session.speaking = true
-      session.peak = 0
-      session.onset = session.sources.size ? now : undefined
-    }
-    session.lastVoiced = now
-    session.peak = Math.max(session.peak, rms)
-  } else if (session.speaking && now - session.lastVoiced >= 700) {
-    session.speaking = false
+function showStatus(session) {
+  const messages = { thinking: 'Processing your turn', speaking: 'VaaniFlow is speaking' }
+  const label = session.pressed || session.speaking
+    ? 'Hearing you'
+    : messages[session.serverState] ??
+      (session.pushToTalk ? 'Microphone muted · hold to talk' : 'Microphone on · waiting for speech')
+  if (element('status').textContent !== label) element('status').textContent = label
+}
+
+function sendNoise(session, now) {
+  session.noiseAt = now
+  send(session, {
+    type: 'noise',
+    level_db: 20 * Math.log10(session.floor),
+    snr_db: 20 * Math.log10(Math.max(session.peak, session.floor) / session.floor),
+  })
+}
+
+function endSpeech(session, now) {
+  session.speaking = false
+  session.voicedFrames = 0
+  if (session.peak) {
+    session.replyFrom = session.lastVoiced || now
+    sendNoise(session, now)
     send(session, { type: 'speech_end', client_ts: now })
+    session.serverState = 'thinking'
   }
-  if (now - session.noiseAt >= 500) {
-    session.noiseAt = now
-    send(session, {
-      type: 'noise',
-      level_db: 20 * Math.log10(session.floor),
-      snr_db: 20 * Math.log10(Math.max(session.peak, session.floor) / session.floor),
-    })
+  showStatus(session)
+}
+
+function setPressed(session, pressed) {
+  if (!session.ready || !session.pushToTalk || session.pressed === pressed) return
+  session.pressed = pressed
+  element('talk').setAttribute('aria-pressed', String(pressed))
+  if (pressed) {
+    session.onset = session.sources.size ? Date.now() : undefined
+    flush(session)
+    session.peak = 0
+    session.lastVoiced = 0
+    session.replyFrom = 0
+  } else {
+    endSpeech(session, Date.now())
+  }
+  showStatus(session)
+}
+
+function capture(session, { pcm, rms }) {
+  if (!session.ready || session.socket.readyState !== WebSocket.OPEN) return
+  const now = Date.now()
+  if (!session.speaking && !session.pressed && !session.sources.size) {
+    session.floor = Math.max(.0001, rms < session.floor
+      ? rms : session.floor + (rms - session.floor) * .003)
+  }
+  if (session.pushToTalk && !session.pressed) {
+    session.socket.send(session.silence ??= new ArrayBuffer(pcm.byteLength))
+    return
+  }
+  // The hands-free path preserves every microphone frame.
+  const voiced = rms > Math.max(.01, session.floor * 2.5)
+  if (session.pushToTalk) {
+    if (rms > session.floor) {
+      session.lastVoiced = now
+      const first = !session.peak
+      session.peak = Math.max(session.peak, rms)
+      if (first || now - session.noiseAt >= 500) sendNoise(session, now)
+    }
+  } else {
+    session.voicedFrames = voiced ? (session.voicedFrames ?? 0) + 1 : 0
+    if (voiced && (session.speaking || session.voicedFrames >= 2)) {
+      if (!session.speaking) {
+        session.speaking = true
+        session.peak = 0
+        session.onset = session.sources.size ? now : undefined
+        showStatus(session)
+      }
+      session.lastVoiced = now
+      session.peak = Math.max(session.peak, rms)
+      if (!session.noiseAt || now - session.noiseAt >= 500) sendNoise(session, now)
+    } else if (session.speaking && now - session.lastVoiced >= 700) {
+      endSpeech(session, now)
+    }
   }
   session.socket.send(pcm)
 }
@@ -86,7 +145,10 @@ async function stop(session) {
   await Promise.allSettled([session.mic?.close(), session.playback?.close()])
   element('start').disabled = false
   element('stop').disabled = true
+  element('manual').disabled = false
+  element('talk').hidden = true
   element('status').textContent = 'Disconnected'
+  element('hearing').textContent = ''
 }
 
 function receive(session, frame) {
@@ -99,10 +161,13 @@ function receive(session, frame) {
   switch (event.type) {
     case 'session.ready':
       session.ready = true
-      element('status').textContent = 'Listening'
+      element('talk').hidden = !session.pushToTalk
+      showStatus(session)
       break
     case 'state':
-      element('status').textContent = event.value
+      session.serverState = event.value
+      showStatus(session)
+      if (event.value === 'listening') element('hearing').textContent = ''
       break
     case 'audio.flush':
       flush(session)
@@ -112,13 +177,18 @@ function receive(session, frame) {
       session.onset = undefined
       break
     case 'transcript.user':
+      element('hearing').textContent = !event.final && (session.pressed || session.speaking)
+        ? `Hearing: ${event.text}` : ''
+      if (event.final) log(`You: ${event.text}`)
+      break
     case 'transcript.agent':
-      if (event.final) log(`${event.type.endsWith('user') ? 'You' : 'VaaniFlow'}: ${event.text}`)
-      if (event.type === 'transcript.agent' && event.final && event.text === reask) {
+      if (event.final) log(`VaaniFlow: ${event.text}`)
+      const question = localQuestions.get(event.text)
+      if (question && event.final && session.pushToTalk && !session.pressed) {
         const voice = window.speechSynthesis?.getVoices()
           .find((candidate) => candidate.localService && candidate.lang.startsWith('hi'))
         if (voice) {
-          const utterance = new SpeechSynthesisUtterance('आवाज़ क्लियर नहीं आई, दोबारा बोलना?')
+          const utterance = new SpeechSynthesisUtterance(question)
           utterance.voice = voice
           window.speechSynthesis.speak(utterance)
         }
@@ -139,14 +209,15 @@ function receive(session, frame) {
 element('connect').addEventListener('submit', async (event) => {
   event.preventDefault()
   if (active) return
-  const session = { sources: new Set(), playAt: 0, floor: .005, peak: 0, noiseAt: 0 }
+  const session = {
+    sources: new Set(), playAt: 0, floor: .005, peak: 0, noiseAt: 0,
+    pressed: false, pushToTalk: element('manual').checked,
+  }
   active = session
   element('start').disabled = true
+  element('manual').disabled = true
   element('status').textContent = 'Connecting'
   element('events').replaceChildren()
-  const input = element('token')
-  const token = input.value.trim()
-  input.value = ''
   try {
     session.playback = new AudioContext()
     await session.playback.resume()
@@ -162,16 +233,16 @@ element('connect').addEventListener('submit', async (event) => {
     silent.gain.value = 0
     worklet.connect(silent).connect(session.mic.destination)
     await session.mic.resume()
-    const url = new URL('/ws/rep', location.href)
+    const url = new URL('/__voice-preview/ws', location.href)
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
     url.search = new URLSearchParams({ session_id: crypto.randomUUID(), rep_id: rep, pack })
-    session.socket = new WebSocket(url, ['vaaniflow', `vaaniflow.${token}`])
+    session.socket = new WebSocket(url, 'vaaniflow')
     session.socket.binaryType = 'arraybuffer'
     session.socket.onopen = () => send(session, {
       type: 'start', pack, rep_id: rep, device: 'voice-preview',
     })
     session.socket.onmessage = (frame) => receive(session, frame)
-    session.socket.onerror = () => log('Couldn’t connect. Check the demo token and local API.')
+    session.socket.onerror = () => log('Couldn’t connect. Run the local API and Vite with the same DEMO_TOKEN, then retry.')
     session.socket.onclose = () => void stop(session)
     element('stop').disabled = false
   } catch {
@@ -183,3 +254,21 @@ element('connect').addEventListener('submit', async (event) => {
 element('stop').addEventListener('click', () => {
   if (active) void stop(active)
 })
+
+const talk = element('talk')
+talk.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0 || !active) return
+  talk.setPointerCapture(event.pointerId)
+  setPressed(active, true)
+})
+for (const name of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur']) {
+  talk.addEventListener(name, () => { if (active) setPressed(active, false) })
+}
+for (const name of ['keydown', 'keyup']) {
+  talk.addEventListener(name, (event) => {
+    if (!active || ![' ', 'Enter'].includes(event.key)) return
+    event.preventDefault()
+    if (!event.repeat) setPressed(active, name === 'keydown')
+  })
+}
+window.addEventListener('blur', () => { if (active) setPressed(active, false) })
