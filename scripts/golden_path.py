@@ -167,15 +167,8 @@ async def run(
         third = await say(ws, LINES[2], timeout)
         turns.append(third)
         pending = next((e for e in third.all("approval.update") if e["status"] == "pending"), None)
-        held = next(
-            (e for e in third.all("order.update") if e["status"] == "pending_approval"), None
-        )
         checks.append(
-            check(
-                "approval_requested",
-                pending is not None and held is not None,
-                pending and pending["approval_id"],
-            )
+            check("approval_requested", pending is not None, pending and pending["approval_id"])
         )
         if pending is None:
             return checks

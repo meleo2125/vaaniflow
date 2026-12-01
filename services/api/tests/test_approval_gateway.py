@@ -98,3 +98,44 @@ def test_model_cannot_ask_the_owner_without_the_rep_agreeing(session, owner) -> 
     assert FirestoreConnector(project).get_order("A-1042") is None
     ws.send_json({"type": "stop"})
     time.sleep(0)
+
+
+def test_events_carry_the_draft_and_the_approval_state(session, owner) -> None:  # noqa: F811
+    ws, live, project, turn = session
+    first = turn(GOLDEN)
+    drafts = [event["draft"] for event in first if event["type"] == "draft.update"]
+    assert len(drafts) == 1
+    draft = drafts[0]
+    assert draft["customer"] == {"customer_id": "C-001", "name": "Sharma General Store"}
+    assert [
+        (ln["sku_id"], ln["qty"], ln["unit"], ln["price"], ln["line_total"])
+        for ln in draft["lines"]
+    ] == [
+        ("SKU-ATTA-10", 25, "bag", 420, 10500),
+        ("SKU-PARLEG-12", 10, "case", 240, 2400),
+    ]
+    assert draft["total"] == 12900 and draft["version"] == 1
+    assert draft["credit"] == {"limit": 40000, "outstanding": 33600, "projected": 46500}
+    assert [issue["code"] for issue in draft["issues"]] == ["CREDIT_LIMIT_EXCEEDED"]
+    assert draft["readback_done"] is False
+
+    asked = turn("haan, maang lo")
+    assert {"type": "approval.update", "approval_id": "AP-0007", "status": "pending"} in asked
+
+    assert approvals.resolve_approval("AP-0007", "approve", via="whatsapp") == "OK"
+    events = wait_for(ws, lambda e: "Confirm karun?" in e.get("text", ""))
+    approved = {"type": "approval.update", "approval_id": "AP-0007", "status": "approved"}
+    assert events.index(approved) < next(
+        i for i, event in enumerate(events) if "Confirm karun?" in event.get("text", "")
+    )
+    ws.send_json({"type": "stop"})
+
+
+def test_a_rejected_approval_is_announced_to_the_client(session, owner) -> None:  # noqa: F811
+    ws, live, project, turn = session
+    turn(GOLDEN)
+    turn("haan, maang lo")
+    assert approvals.resolve_approval("AP-0007", "reject", via="erp") == "OK"
+    events = wait_for(ws, lambda e: "nahi hua" in e.get("text", ""))
+    assert {"type": "approval.update", "approval_id": "AP-0007", "status": "rejected"} in events
+    ws.send_json({"type": "stop"})

@@ -15,6 +15,7 @@ from firebase_admin.firestore import Client
 from google.genai import types
 
 from app.agent.approval_bridge import ApprovalBridge, owner_sender
+from app.agent.events import approval_event, draft_event
 from app.agent.evidence import is_affirmative
 from app.agent.live import LiveSession, open_live, order_tool, receive_typed_turn
 from app.agent.prompt import build_prompt, catalog_block
@@ -167,6 +168,8 @@ class TypedSession:
                     data = result["data"]
                     assert isinstance(data, dict)
                     if call.name == "update_order":
+                        if result["ok"]:
+                            await self.ws.send_json(draft_event(data))
                         if not result["ok"]:
                             authoritative = authoritative or str(result["message"])
                         elif data.get("speak"):
@@ -187,6 +190,9 @@ class TypedSession:
                     elif call.name == "request_approval":
                         if result["ok"]:
                             self.bridge.watch(data["approval_id"])
+                            await self.ws.send_json(
+                                approval_event(data["approval_id"], data["status"])
+                            )
                             authoritative = (
                                 f"Owner ko WhatsApp bheja hai ({data['approval_id']}). "
                                 "Jawab aate hi bataunga."
@@ -288,6 +294,7 @@ class TypedSession:
             if draft is None or draft.approval_id != event["approval_id"]:
                 return
             self.shown_readback = None
+            await self.ws.send_json(approval_event(str(event["approval_id"]), str(event["status"])))
             if event["status"] == "approved":
                 readback = await asyncio.to_thread(self.engine.readback)
                 if readback.ok:

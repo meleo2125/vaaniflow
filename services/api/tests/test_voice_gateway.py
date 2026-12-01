@@ -537,5 +537,7 @@ async def test_events_for_another_approval_are_ignored():
 async def test_a_successful_request_starts_the_expiry_timer():
     session, bridge = approval_voice_session()
     call = types.FunctionCall(id="1", name="request_approval", args={})
-    await session._after(call, {"ok": True, "code": "OK", "data": {"approval_id": "AP-0007"}})
+    await session._after(
+        call, {"ok": True, "code": "OK", "data": {"approval_id": "AP-0007", "status": "pending"}}
+    )
     bridge.watch.assert_called_once_with("AP-0007")

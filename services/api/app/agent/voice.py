@@ -14,6 +14,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 from google.genai import types
 
 from app.agent.approval_bridge import ApprovalBridge
+from app.agent.events import approval_event, draft_event
 from app.agent.evidence import is_affirmative
 from app.agent.live import LiveSession
 from app.agent.tools import READ_ONLY_TOOLS, dispatch, dispatch_batch
@@ -297,8 +298,11 @@ class VoiceSession:
         data = result["data"]
         if call.name == "request_approval" and self.bridge is not None:
             self.bridge.watch(data["approval_id"])
-        elif call.name == "update_order" and data.get("speak"):
-            self.turn.readback = (data["draft_id"], data["version"], str(data["speak"]))
+            await self.ws.send_json(approval_event(data["approval_id"], data["status"]))
+        elif call.name == "update_order":
+            await self.ws.send_json(draft_event(data))
+            if data.get("speak"):
+                self.turn.readback = (data["draft_id"], data["version"], str(data["speak"]))
         elif call.name == "readback":
             self.turn.readback = (data["draft_id"], data["version"], data["speak"])
         elif call.name in ("confirm_order", "undo_order"):
@@ -580,6 +584,7 @@ class VoiceSession:
         if draft is None or draft.approval_id != event["approval_id"]:
             return
         approval_id = event["approval_id"]
+        await self.ws.send_json(approval_event(str(approval_id), str(event["status"])))
         if event["status"] == "approved":
             async with self.engine_lock:
                 readback = await asyncio.to_thread(self.engine.readback)
