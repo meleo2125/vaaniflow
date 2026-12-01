@@ -136,11 +136,14 @@ def test_vc001_amend_after_confirm_is_undo_then_re_enter(session) -> None:
     ws.send_json({"type": "stop"})
 
 
-def test_slate_mode_exposes_only_the_slate_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_slate_mode_exposes_the_slate_tools_and_only_the_packs_read_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     pack = load_pack("distributor_orders")
     monkeypatch.delenv("ORDER_TOOL", raising=False)
     names = {d.name for d in live_config(pack, "p").tools[0].function_declarations}
-    assert names == {"update_order", "request_approval", "confirm_order", "undo_order"}
+    writers = {"update_order", "request_approval", "confirm_order", "undo_order"}
+    assert names == writers | {"list_customers", "stock_check", "recent_orders"}
     monkeypatch.setenv("ORDER_TOOL", "legacy")
     names = {d.name for d in live_config(pack, "p").tools[0].function_declarations}
     assert "upsert_draft" in names and "update_order" not in names

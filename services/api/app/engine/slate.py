@@ -115,6 +115,57 @@ def spoken_counts(text: str, pack: ActionPack) -> set[int]:
     return {count.value for count in counted(text, pack)}
 
 
+_BASIS_PART = re.compile(r"\d+|[/*+×÷-]")
+_OPERATORS = {
+    "/": "divided by",
+    "÷": "divided by",
+    "*": "times",
+    "×": "times",
+    "+": "plus",
+    "-": "minus",
+}
+
+
+def spoken_numbers(text: str, pack: ActionPack) -> set[int]:
+    """Every whole number in the rep's words, as digits or number words, with pack sizes too."""
+    numbers = pack.lexicon["number_words"]
+    found = {int(digits) for digits in re.findall(r"\d+", " ".join(tokens(text)))}
+    found |= {value for word in tokens(text) if isinstance(value := numbers.get(word), int)}
+    return found
+
+
+def checked_basis(basis: str, qty: int, allowed: set[int]) -> str | None:
+    """The spoken form of a calculation when it is built only from numbers the rep said (or the
+    product name carries), is plain left-to-right arithmetic, and comes to `qty`. Else None.
+    The words around the numbers ("kg", "bag") are dropped; the engine never repeats them."""
+    parts = _BASIS_PART.findall(re.sub(r"[A-Za-z]+", " ", basis))
+    if re.sub(r"\s+", "", re.sub(r"[A-Za-z]+", "", basis)) != "".join(parts):
+        return None
+    if len(parts) < 3 or len(parts) % 2 == 0:
+        return None
+    numbers, operators = parts[0::2], parts[1::2]
+    if not all(p.isdecimal() for p in numbers) or any(o.isdecimal() for o in operators):
+        return None
+    if not {int(n) for n in numbers} <= allowed:
+        return None
+    value = int(numbers[0])
+    for operator, operand in zip(operators, numbers[1:], strict=True):
+        right = int(operand)
+        if operator in "/÷":
+            if right == 0 or value % right:
+                return None
+            value //= right
+        elif operator in "*×":
+            value *= right
+        elif operator == "+":
+            value += right
+        else:
+            value -= right
+    if value != qty:
+        return None
+    return " ".join(_OPERATORS.get(p, p) for p in parts)
+
+
 @dataclass(frozen=True)
 class Resolved:
     entity_id: str | None = None
@@ -180,6 +231,8 @@ class Line:
     qty_turn: SpeechEvidence | None = None
     # False when several counts in one turn cannot be tied to this line (fail-safe re-ask).
     qty_assigned: bool = True
+    # Set when the model worked the quantity out (D-79) instead of the rep saying the count.
+    basis: str | None = None
 
     def status(self) -> Literal["ok", "missing_qty", "ambiguous", "not_found", "unbound_qty"]:
         if self.sku_id is None:
@@ -370,6 +423,18 @@ class SlateMerge:
         )
         return bool(near) and near[0][1] == item.qty and (len(near) == 1 or near[0][0] < near[1][0])
 
+    def _calculation(self, line: Line, item: UpdateItemInput) -> str | None:
+        """The checked, speakable basis of a calculated quantity, or None to refuse it."""
+        sku = self.skus.get(line.sku_id) if line.sku_id else None
+        if item.basis is None or item.qty is None or sku is None:
+            return None
+        said = " ".join(turn.transcript or "" for turn in self.slate.turns)
+        if not (self.evidence.transcript or "").strip():
+            return None  # a system event has no rep words to calculate from
+        allowed = spoken_numbers(pack_size_digits(said, self.pack), self.pack)
+        allowed |= {int(n) for n in re.findall(r"\d+", str(sku["name"]))}
+        return checked_basis(item.basis, item.qty, allowed)
+
     def _qty(self, line: Line, item: UpdateItemInput) -> Line:
         sku = self.skus.get(line.sku_id) if line.sku_id else None
         if item.unit is not None and sku is not None and item.unit != sku["unit"]:
@@ -385,15 +450,29 @@ class SlateMerge:
                 unbound=None,
                 qty_turn=self.evidence,
                 qty_assigned=self._assigned(line, item),
+                basis=None,
             )
         if item.qty > self.max_qty:
             return replace(line, unbound="limit")
         if item.qty not in self.counts:
-            return replace(line, unbound="unheard")
+            basis = self._calculation(line, item)
+            if basis is None:
+                return replace(line, unbound="unheard")
+            # D-79: a calculated quantity. The read-back says how, the rep's yes accepts it, and
+            # the limit above and the stock, credit and approval rules still apply.
+            return replace(
+                line,
+                qty=item.qty,
+                unbound=None,
+                qty_turn=self.evidence,
+                qty_assigned=True,
+                basis=basis,
+            )
         return replace(
             line,
             qty=item.qty,
             unbound=None,
             qty_turn=self.evidence,
             qty_assigned=self._assigned(line, item),
+            basis=None,
         )

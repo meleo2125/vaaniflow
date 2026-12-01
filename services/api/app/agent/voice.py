@@ -51,6 +51,8 @@ def is_junk(
     snr_db: float | None,
     *,
     language_code: str | None = None,
+    open_words: int | None = None,
+    question_words: frozenset[str] = frozenset(),
 ) -> bool:
     language = _base_language(language_code)
     if language and language not in SUPPORTED_INPUT_LANGUAGES:
@@ -70,6 +72,12 @@ def is_junk(
         return not (
             word.isdecimal() or word in YES_NO or word in lexicon or phonetic(word) in phonetics
         )
+    if (
+        open_words is not None
+        and sum(any(c.isalpha() for c in w) for w in words) >= open_words
+        and any(word in question_words for word in words)
+    ):
+        return False  # D-77: a real question is not noise
     return not any(
         word in COMMANDS or word.removesuffix("s") in lexicon or phonetic(word) in phonetics
         for word in words
@@ -278,7 +286,14 @@ class VoiceSession:
         await self._tools()
 
     def _order_evidence(self, raw_text: str) -> SpeechEvidence | None:
-        if is_junk(raw_text, self.lexicon, self.snr, language_code=self.turn.input_language):
+        if is_junk(
+            raw_text,
+            self.lexicon,
+            self.snr,
+            language_code=self.turn.input_language,
+            open_words=self.engine.pack.open_question_min_words,
+            question_words=frozenset(self.engine.pack.open_question_words),
+        ):
             return None
         return SpeechEvidence(
             transcript=raw_text, turn_id=uuid4().hex, typed=False, snr_db=self.snr

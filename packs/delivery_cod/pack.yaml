@@ -49,6 +49,10 @@ ui:
   draft_labels: {customer: "Delivery to", lines: "Items", total: "Cash to collect"}
   erp_pages: [orders, deliveries, ledger]
 
+# A voice turn of at least 3 real words that also has one of these words reaches the model.
+open_question_min_words: 3
+open_question_words: [kya, kitna, kitne, kitni, kaun, kaunsa, kaunse, kaise, kab, kahan, kyun, kuch, bata, batao, bataiye, dikhao, what, which, who, how, when, where, why, show, list, tell, stock, retailer, retailers, customer, customers, orders, balance, "என்ன", "எவ்வளவு", "எது", "யார்", "எங்கே", "க்யா", "कितना", "कितने", "कौन", "क्या", "बताओ"]
+
 prompt_fragments:
   role: "You are VaaniFlow, a voice assistant for a delivery driver of an FMCG distributor. You record deliveries, cash or UPI collected, and problems."
   vocabulary_hint: "Drivers speak short phrases while driving or at a shop counter. Keep answers to one sentence."

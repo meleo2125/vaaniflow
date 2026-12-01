@@ -95,6 +95,12 @@ class ActionPack(PackModel):
     approval: ApprovalPolicy
     ui: PackUi
     prompt_fragments: dict[str, str]
+    # Read-only tools the model may call to answer questions (D-78), named in the contract.
+    read_tools: list[str] = Field(default_factory=list)
+    # A voice turn with this many real words is a question for the model, not noise (D-77).
+    open_question_min_words: int = Field(default=3, ge=2)
+    # ...and has at least one of these (a question word or a noun the read tools answer).
+    open_question_words: list[str] = Field(default_factory=list)
 
 
 def load_pack(pack_id: str) -> ActionPack:
@@ -116,4 +122,7 @@ def load_pack(pack_id: str) -> ActionPack:
     tools = {tool.name: tool for tool in declarations}
     if len(tools) != len(declarations) or tools.keys() - TOOL_MODELS.keys():
         raise ValueError(f"Duplicate or unregistered tools in action pack: {pack_id}")
-    return ActionPack.model_validate({**raw, "tools": tools})
+    pack = ActionPack.model_validate({**raw, "tools": tools})
+    if set(pack.read_tools) - tools.keys():
+        raise ValueError(f"read_tools not declared in the contract for pack: {pack_id}")
+    return pack

@@ -35,6 +35,36 @@
           "returns": {"data": {"matches": [{"sku_id": "SKU-ATTA-10", "name": "Atta 10 kg bag", "unit": "bag", "price": 420, "score": 0.97}], "needs_disambiguation": false}}
         },
         {
+          "name": "list_customers",
+          "description": "Read only. List the retailers in the system (id, name, whether on today's route, account status). Use it when the rep asks which retailers or customers exist. It never lists money figures.",
+          "parameters": {"type": "object", "properties": {}},
+          "returns": {"data": {"customers": [{"customer_id": "C-001", "name": "Sharma General Store", "on_route_today": true, "status": "active"}]}}
+        },
+        {
+          "name": "stock_check",
+          "description": "Read only. How many units of a product are available now (stock minus reserved), with unit, price and status (a discontinued product cannot be ordered). Use it for questions such as 'kitna atta bacha hai'. It does not reserve anything.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {"type": "string", "description": "The product as spoken, e.g. '5 kilo atta'."}
+            },
+            "required": ["query"]
+          },
+          "returns": {"data": {"matches": [{"sku_id": "SKU-ATTA-10", "name": "Atta 10 kg bag", "unit": "bag", "available": 200, "price": 420, "status": "active"}]}}
+        },
+        {
+          "name": "recent_orders",
+          "description": "Read only. The latest orders (up to 5, newest first) of one retailer from the last 30 days: id, status, total, time. If the name fits several retailers it returns code AMBIGUOUS and data.next; ask which one.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {"type": "string", "description": "The retailer as spoken, e.g. 'Sharma ji'."}
+            },
+            "required": ["query"]
+          },
+          "returns": {"data": {"customer_id": "C-001", "name": "Sharma General Store", "orders": [{"order_id": "A-1000", "status": "confirmed", "total": 8220, "placed_at": "2026-11-30T09:01:00+00:00"}]}}
+        },
+        {
           "name": "upsert_draft",
           "description": "Create or replace the order draft for the current customer. Call after resolving customer and SKUs. Quantities are in the SKU's own unit (bag, case, carton).",
           "parameters": {
@@ -100,9 +130,10 @@
                         "heard": {"type": "string", "description": "The words the rep said for this product. Required with id."}
                       }
                     },
-                    "qty": {"type": "integer", "minimum": 0, "description": "Whole selling units as the rep said them. A pack size such as '10 kg' is not a quantity."},
+                    "qty": {"type": "integer", "minimum": 0, "description": "Whole selling units. Normally the count the rep said. A pack size such as '10 kg' is not a count. If you worked the quantity out from numbers the rep said (for example 25 kg of 5 kg bags is 5 bags), send it with basis."},
                     "unit": {"type": "string", "enum": ["bag", "case", "carton"]},
-                    "remove": {"type": "boolean"}
+                    "remove": {"type": "boolean"},
+                    "basis": {"type": "string", "maxLength": 60, "description": "Only when you calculated qty from numbers the rep said (or the product name): one line of ASCII arithmetic using digits, + - * / and optional words such as kg, e.g. '25 kg / 5 kg bag'. The engine checks every number was said and the sum equals qty, then speaks its own wording ('25 divided by 5'); anything else is refused. Omit when the rep said the count."}
                   }
                 }
               }

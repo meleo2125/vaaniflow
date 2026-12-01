@@ -31,8 +31,10 @@ def order_tool() -> str:
     return "legacy" if os.getenv("ORDER_TOOL") == "legacy" else "slate"
 
 
-def model_tools() -> frozenset[str]:
-    return LEGACY_TOOLS if order_tool() == "legacy" else SLATE_TOOLS
+def model_tools(pack: ActionPack) -> frozenset[str]:
+    """The order tools plus the read-only tools the pack lists."""
+    base = LEGACY_TOOLS if order_tool() == "legacy" else SLATE_TOOLS
+    return base | frozenset(pack.read_tools)
 
 
 class LiveSession(Protocol):
@@ -99,7 +101,7 @@ def live_config(
             parameters_json_schema=declaration.parameters,
         )
         for name, declaration in pack.tools.items()
-        if name in model_tools()
+        if name in model_tools(pack)
     ]
     return types.LiveConnectConfig(
         response_modalities=[types.Modality.AUDIO],

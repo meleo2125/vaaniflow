@@ -62,6 +62,13 @@ test('a draft without a customer or credit still shows its lines', () => {
   assert.equal(draft?.lines.length, 1)
 })
 
+test('a calculated line keeps how it was worked out, an ordinary line has none', () => {
+  const calculated = { ...draftEvent.lines[0], basis: '25 kg / 5 kg bag' }
+  assert.equal(parseDraft({ ...draftEvent, lines: [calculated] })?.lines[0].basis, '25 kg / 5 kg bag')
+  assert.equal(parseDraft(draftEvent)?.lines[0].basis, undefined)
+  assert.equal(parseDraft({ ...draftEvent, lines: [{ ...calculated, basis: 5 }] })?.lines[0].basis, undefined)
+})
+
 test('a malformed draft is dropped whole, never half shown', () => {
   assert.equal(parseDraft(null), null)
   assert.equal(parseDraft({ ...draftEvent, total: '12900' }), null)

@@ -43,8 +43,8 @@ class FixtureErp:
 
     def list_recent_orders(self, customer_id: str, since: datetime) -> list[Record]:
         return [
-            order
-            for order in self.documents["orders"].values()
+            {**order, "order_id": key}
+            for key, order in self.documents["orders"].items()
             if order["customer_id"] == customer_id and order["created_at"] >= since
         ]
 

@@ -38,7 +38,7 @@ export default function DraftCard({ draft, approval, claim, onDismissClaim }: Pr
           <tbody>
             {draft.lines.map((line) => (
               <tr key={line.skuId}>
-                <th scope="row">{line.name}</th>
+                <th scope="row">{line.name}{line.basis && <small className="line-basis"> calculated: {line.basis}</small>}</th>
                 <td className="amount">{line.qty} {line.unit}</td>
                 <td className="amount">{money.format(line.lineTotal)}</td>
               </tr>

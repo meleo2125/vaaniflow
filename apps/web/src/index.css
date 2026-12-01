@@ -204,3 +204,5 @@ tr[data-flash="true"] { animation: flash 2.2s ease-out; }
 .voice-status[data-hearing="true"] { background: #dff2e8; color: #18563e; }
 .rep-talk { width: 100%; padding: 1.1rem; border: 2px solid var(--accent); border-radius: .75rem; background: #fff; color: var(--accent); font: inherit; font-weight: 700; touch-action: none; user-select: none; }
 .rep-talk[aria-pressed="true"] { background: var(--accent); color: #fff; }
+
+.line-basis { display: block; font-weight: 400; color: var(--muted, #5b6470); }

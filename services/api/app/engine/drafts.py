@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from functools import wraps
 from time import monotonic
 from typing import Concatenate
@@ -38,14 +38,20 @@ from app.tool_models import (
     EditDraftLineInput,
     FindCustomerData,
     FindSkuData,
+    ListCustomersData,
     OpenToolData,
     OrderLine,
+    OrderRow,
     ReadbackData,
+    RecentOrdersData,
     RequestApprovalData,
     RequestApprovalInput,
+    RetailerRow,
     SkuMatch,
     SlateCustomer,
     SlateLine,
+    StockCheckData,
+    StockRow,
     ToolFailure,
     ToolResult,
     ToolSuccess,
@@ -125,6 +131,8 @@ class Draft:
     readback_at: datetime | None = None
     approved_version: int | None = None
     approval_id: str | None = None
+    # sku_id -> how the model worked out that line's quantity (D-79); the read-back says it.
+    bases: dict[str, str] = field(default_factory=dict)
 
     @property
     def total(self) -> int:
@@ -391,7 +399,12 @@ class OrderEngine:
             qty_evidence[args.sku_id] = evidence
             updated = sku.order_line(args.sku_id, args.qty)
             lines = [updated if line.sku_id == args.sku_id else line for line in draft.lines]
-        self.draft = draft.edited(lines=lines, sku_evidence=sku_evidence, qty_evidence=qty_evidence)
+        self.draft = draft.edited(
+            lines=lines,
+            sku_evidence=sku_evidence,
+            qty_evidence=qty_evidence,
+            bases={sku: text for sku, text in draft.bases.items() if sku != args.sku_id},
+        )
         return self._draft_result(self.draft)
 
     @_traced
@@ -584,7 +597,15 @@ class OrderEngine:
         validation = draft.validation
         assert validation is not None
         customer = Customer.model_validate(self.erp.get_customer(draft.customer_id))
-        items = ", ".join(f"{line.qty} {line.unit} {line.name}" for line in draft.lines)
+        items = ", ".join(
+            f"{line.qty} {line.unit} {line.name}"
+            + (
+                f" (calculated from {draft.bases[line.sku_id]})"
+                if line.sku_id in draft.bases
+                else ""
+            )
+            for line in draft.lines
+        )
         credit = validation.credit
         text = (
             f"Approval {approval_id} for order {order_id}: {customer.name}, {items}, "
@@ -620,13 +641,119 @@ class OrderEngine:
         if customer is None:
             return None
         name = Customer.model_validate(customer).name
-        items = ", ".join(f"{line.qty} {line.unit} {line.name}" for line in draft.lines)
+        items = ", ".join(
+            f"{line.qty} {line.unit} {line.name}"
+            + (
+                f" (calculated from {draft.bases[line.sku_id]})"
+                if line.sku_id in draft.bases
+                else ""
+            )
+            for line in draft.lines
+        )
         return f"{name}: {items}, total Rs {draft.total:,}."
 
     def _catalog(self) -> tuple[list[Record], list[Record]]:
         if self.catalog is not None:
             return self.catalog
         return self.erp.list_customers(), self.erp.list_skus()
+
+    @_traced
+    def list_customers(self) -> ToolResult[ListCustomersData]:
+        """Read only: who the retailers are. No credit or balance figures."""
+        rows = [
+            RetailerRow(
+                customer_id=str(record["customer_id"]),
+                name=str(record["name"]),
+                on_route_today=record.get("route") == self.route,
+                status=str(record.get("status", "active")),
+            )
+            for record in self.erp.list_customers()
+        ]
+        return ToolSuccess[ListCustomersData](
+            ok=True,
+            code="OK",
+            message=f"{len(rows)} retailers.",
+            data=ListCustomersData(customers=rows),
+        )
+
+    @_traced
+    def stock_check(self, query: str) -> ToolResult[StockCheckData]:
+        """Read only: units available now (stock minus reserved) for the best matching products."""
+        if not isinstance(query, str):
+            return _failure("INVALID_STATE", "Use a spoken product name.")
+        catalog = {record["sku_id"]: record for record in self.erp.list_skus()}
+        resolution = resolve_entity(
+            self.pack,
+            "sku",
+            query,
+            [Candidate.from_catalog(record, "sku_id") for record in catalog.values()],
+            NO_RESOLUTION_CONTEXT,
+        )
+        if not resolution.ranked:
+            return _failure("NOT_FOUND", "No product matches.", resolution.next)
+        rows = [
+            StockRow(
+                sku_id=match.candidate.id,
+                name=str(catalog[match.candidate.id]["name"]),
+                unit=catalog[match.candidate.id]["unit"],
+                available=int(catalog[match.candidate.id]["stock"])
+                - int(catalog[match.candidate.id].get("reserved", 0)),
+                price=int(catalog[match.candidate.id]["price"]),
+                status=str(catalog[match.candidate.id].get("status", "active")),
+            )
+            for match in resolution.ranked[:3]
+        ]
+        return ToolSuccess[StockCheckData](
+            ok=True, code="OK", message="Stock read.", data=StockCheckData(matches=rows)
+        )
+
+    @_traced
+    def recent_orders(self, query: str) -> ToolResult[RecentOrdersData]:
+        """Read only: one retailer's latest orders from the last 30 days."""
+        if not isinstance(query, str):
+            return _failure("INVALID_STATE", "Use a spoken retailer name.")
+        today = self.clock().date()
+        resolution = resolve_entity(
+            self.pack,
+            "customer",
+            query,
+            [Candidate.from_catalog(r, "customer_id") for r in self.erp.list_customers()],
+            ResolutionContext(route=self.route, day=today, route_day=today),
+        )
+        if not resolution.ranked:
+            return _failure("NOT_FOUND", "No customer matches.", resolution.next)
+        if resolution.decision != "proceed":
+            return ToolSuccess[RecentOrdersData](
+                ok=True,
+                code="AMBIGUOUS",
+                message="The retailer needs clarification.",
+                data=RecentOrdersData(orders=[], next=resolution.next),
+            )
+        top = resolution.ranked[0].candidate
+        since = self.clock() - timedelta(days=30)
+        newest = sorted(
+            self.erp.list_recent_orders(top.id, since),
+            key=lambda order: order["created_at"],
+            reverse=True,
+        )[:5]
+        return ToolSuccess[RecentOrdersData](
+            ok=True,
+            code="OK",
+            message=f"{len(newest)} recent orders.",
+            data=RecentOrdersData(
+                customer_id=top.id,
+                name=top.name,
+                orders=[
+                    OrderRow(
+                        order_id=str(order["order_id"]),
+                        status=order["status"],
+                        total=int(order["total"]),
+                        placed_at=order["created_at"].isoformat(),
+                    )
+                    for order in newest
+                ],
+            ),
+        )
 
     @_traced
     def update_order(
@@ -702,6 +829,7 @@ class OrderEngine:
                     unit=sku.unit if sku else None,
                     price=sku.price if sku else None,
                     line_total=sku.price * line.qty if sku and line.qty is not None else None,
+                    basis=line.basis,
                     status=status,
                 )
             )
@@ -788,6 +916,7 @@ class OrderEngine:
                 customer_evidence=slate.customer_turn or evidence,
                 sku_evidence=sku_evidence,
                 qty_evidence=qty_evidence,
+                bases={ln.sku_id: ln.basis for ln in slate.lines if ln.sku_id and ln.basis},
             )
             self.validate_draft(evidence=checked)
         elif reheard:

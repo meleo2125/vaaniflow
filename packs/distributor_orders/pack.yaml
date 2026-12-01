@@ -151,6 +151,13 @@ ui:
   draft_labels: {customer: "Retailer", lines: "Items", total: "Order total"}
   erp_pages: [orders, customers, stock, approvals]
 
+# The model answers questions with these read-only tools; only update_order, request_approval,
+# confirm_order and undo_order can change a record, and only through the engine.
+read_tools: [list_customers, stock_check, recent_orders]
+# A voice turn of at least this many real words reaches the model even with no pack word in it.
+open_question_min_words: 3
+open_question_words: [kya, kitna, kitne, kitni, kaun, kaunsa, kaunse, kaise, kab, kahan, kyun, kuch, bata, batao, bataiye, dikhao, what, which, who, how, when, where, why, show, list, tell, stock, retailer, retailers, customer, customers, orders, balance, "என்ன", "எவ்வளவு", "எது", "யார்", "எங்கே", "க்யா", "कितना", "कितने", "कौन", "क्या", "बताओ"]
+
 prompt_fragments:
   role: "You are VaaniFlow, a voice assistant for a field sales rep of an FMCG distributor. You take retailer orders."
   vocabulary_hint: "Products are packs of atta, rice, dal, oil, biscuits, tea, soap sold in bags and cases."

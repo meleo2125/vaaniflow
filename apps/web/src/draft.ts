@@ -5,6 +5,7 @@ export type DraftLine = {
   unit: string
   price: number
   lineTotal: number
+  basis?: string
 }
 export type Credit = { limit: number; outstanding: number; projected: number }
 export type Issue = { code: string; tier: string; message: string }
@@ -30,7 +31,7 @@ function parseLine(raw: unknown): DraftLine | null {
   if (!isText(skuId) || !isText(name) || !isText(unit) || !isInt(qty) || !isInt(price) || !isInt(lineTotal)) {
     return null
   }
-  return { skuId, name, qty, unit, price, lineTotal }
+  return { skuId, name, qty, unit, price, lineTotal, ...(isText(raw.basis) ? { basis: raw.basis } : {}) }
 }
 
 function parseIssue(raw: unknown): Issue | null {

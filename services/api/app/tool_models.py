@@ -95,6 +95,15 @@ class UpdateItemInput(ToolInput):
     qty: NonNegativeInt | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
     unit: Unit | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
     remove: bool | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+    # How the model worked out a quantity the rep did not say as a count (D-79): one line of
+    # ASCII arithmetic. The engine checks the numbers and the sum; it never repeats this text.
+    basis: str | SkipJsonSchema[None] = Field(
+        default=None,
+        min_length=1,
+        max_length=60,
+        pattern=r"^[A-Za-z0-9 ./×÷*+-]{1,60}$",
+        exclude_if=_is_none,
+    )
 
     @model_validator(mode="after")
     def need_something_to_change(self) -> "UpdateItemInput":
@@ -241,6 +250,43 @@ class ValidateDraftData(ToolData):
     blocked: bool
 
 
+class RetailerRow(ToolModel):
+    customer_id: str
+    name: str
+    on_route_today: bool
+    status: str
+
+
+class ListCustomersData(ToolData):
+    customers: list[RetailerRow]
+
+
+class StockRow(ToolModel):
+    sku_id: str
+    name: str
+    unit: Unit
+    available: int
+    price: int
+    status: str
+
+
+class StockCheckData(ToolData):
+    matches: list[StockRow]
+
+
+class OrderRow(ToolModel):
+    order_id: str
+    status: OrderStatus
+    total: int
+    placed_at: str
+
+
+class RecentOrdersData(ToolData):
+    customer_id: str | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+    name: str | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+    orders: list[OrderRow]
+
+
 class SlateCustomer(ToolModel):
     customer_id: str
     name: str
@@ -254,6 +300,7 @@ class SlateLine(ToolModel):
     unit: Unit | None = Field(default=None, exclude_if=_is_none)
     price: int | None = Field(default=None, exclude_if=_is_none)
     line_total: int | None = Field(default=None, exclude_if=_is_none)
+    basis: str | None = Field(default=None, exclude_if=_is_none)
     status: Literal["ok", "missing_qty", "ambiguous", "not_found", "unbound_qty"]
 
 
@@ -331,6 +378,9 @@ type ToolResult[DataT: ToolData] = Annotated[
 TOOL_MODELS: dict[str, tuple[type[ToolInput], object]] = {
     "find_customer": (QueryInput, ToolResult[FindCustomerData]),
     "find_sku": (QueryInput, ToolResult[FindSkuData]),
+    "list_customers": (ToolInput, ToolResult[ListCustomersData]),
+    "stock_check": (QueryInput, ToolResult[StockCheckData]),
+    "recent_orders": (QueryInput, ToolResult[RecentOrdersData]),
     "upsert_draft": (UpsertDraftInput, ToolResult[DraftData]),
     "edit_draft_line": (EditDraftLineInput, ToolResult[DraftData]),
     "update_order": (UpdateOrderInput, ToolResult[UpdateOrderData]),
