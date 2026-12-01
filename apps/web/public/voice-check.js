@@ -25,6 +25,7 @@ function flush(session) {
   for (const source of session.sources) source.stop()
   session.sources.clear()
   session.playAt = 0
+  session.audibleFor = 0
   window.speechSynthesis?.cancel()
 }
 

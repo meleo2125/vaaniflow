@@ -31,4 +31,28 @@ Background: `docs/REVIEW_VOICE.md` (root causes, design, Tally design), `docs/vo
 ## Status
 (updated below after each stage)
 
-### Stage 1: in progress
+### Stage 1: done (1 Dec 2026), awaiting owner review
+
+What is done
+- PR #14 `contract-update-order` (https://github.com/meleo2125/vaaniflow/pull/14): `update_order` in `contracts/tools.json` with input/result models in `app/tool_models.py` (not yet in `IMPLEMENTED_TOOLS`, so the model cannot call it), `orders.replaces/replaced_by` in `firestore_schema.md`, client event `audio.started` in `ws_protocol.md`, DECISIONS D-65..D-68.
+- PR #15 `fix-engine-small` (https://github.com/meleo2125/vaaniflow/pull/15), one commit each, tests first:
+  typed read-back is spent on any non-yes turn; client undo frames only reach the session's own orders (`own_session_only`); trace writes best-effort (`best_effort`); queued `TraceWriter` (one worker, flushed on session end); `dispatch_batch` runs `find_*` calls concurrently.
+- Voice branch `wp-3-1-voice-gateway` (merged both PR branches in; not pushed as a PR yet): voice undo scoped, voice lookups concurrent, per-turn trace events `transcript_final` (heard), `model_first_token` (speak, detail.first) and `audible_start` (speak; latency = client `last_voiced_ts` to `client_ts`), page sends `audio.started`.
+- The 2 skipped tests were `test_text_gateway` emulator tests (emulator down). With the emulator up: 205 passed, 0 skipped.
+
+Not done / unverified
+- Trace events are covered by mocked tests only; nothing was run against live Gemini or a real mic.
+- The `audio.started` timing uses `outputLatency` when the browser reports it; no loopback measurement was made.
+- Catalog reads inside `find_*` still hit Firestore each call (stage 2 replaces them with the session snapshot).
+
+Next: stage 2 (slate + `update_order`, typed first). See `docs/REVIEW_VOICE.md` sections 4-5 and `docs/voice_cases/`.
+
+## Resume commands
+```
+cd /home/mukesh/projects/vaaniflow
+git checkout wp-3-1-voice-gateway          # integration branch, has PR #14/#15 merged in
+firebase emulators:start --only firestore  # owner starts it (port 8081)
+cd services/api && uv run ruff check . && uv run ruff format --check . && uv run pytest -q
+cd apps/web && npm test
+```
+After PR #14 and #15 merge to `main`: `git fetch && git merge origin/main` on the voice branch (the same commits, so the merge should be clean).
