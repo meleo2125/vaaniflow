@@ -8,6 +8,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import JSONResponse
+from google.genai import errors as genai_errors
 from pydantic import BaseModel, Field
 
 from app.engine import approvals
@@ -94,6 +95,11 @@ async def ops_ask(body: OpsQuestion) -> dict[str, object]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except TimeoutError as exc:
         raise HTTPException(status_code=504, detail="The Ops agent timed out") from exc
+    except genai_errors.APIError as exc:
+        logger.warning("The Ops agent's model call failed with HTTP %s", exc.code)
+        raise HTTPException(
+            status_code=502, detail=f"The model service failed (HTTP {exc.code}). Try again."
+        ) from exc
     except Exception as exc:
         logger.exception("The Ops agent failed")
         raise HTTPException(status_code=502, detail="The Ops agent failed") from exc

@@ -211,3 +211,24 @@ def test_an_agent_failure_is_a_502_without_the_reason(monkeypatch: pytest.Monkey
             "/api/ops/ask", json={"question": "x"}, headers={"X-Owner-Token": "owner-secret"}
         )
     assert reply.status_code == 502 and "secret" not in reply.text
+
+
+def test_a_busy_model_is_named_as_the_model_service(monkeypatch: pytest.MonkeyPatch) -> None:
+    from google.genai import errors
+
+    import app.ops.agent as agent
+    from app.main import app
+
+    async def busy(question: str):
+        raise errors.ServerError(
+            503, {"error": {"message": "high demand", "status": "UNAVAILABLE"}}
+        )
+
+    monkeypatch.setattr(agent, "ask_ops", busy)
+    monkeypatch.setenv("OWNER_TOKEN", "owner-secret")
+    with TestClient(app) as client:
+        reply = client.post(
+            "/api/ops/ask", json={"question": "x"}, headers={"X-Owner-Token": "owner-secret"}
+        )
+    assert reply.status_code == 502 and "HTTP 503" in reply.json()["detail"]
+    assert "high demand" not in reply.text
