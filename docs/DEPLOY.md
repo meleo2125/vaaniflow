@@ -67,6 +67,7 @@ for N in DEMO_TOKEN WA_PHONE_NUMBER_ID WA_ACCESS_TOKEN WA_VERIFY_TOKEN WA_APP_SE
 done
 ```
 If a secret already exists, `create` fails and nothing is overwritten.
+Optional `OWNER_TOKEN` (secret `vaaniflow-OWNER_TOKEN`, same pattern): the owner's credential for `POST /api/approvals/{id}/resolve`, separate from the rep's `DEMO_TOKEN`. Without it that endpoint is closed and approvals resolve only from the WhatsApp tap.
 
 ## 3b. Firestore indexes (the emulator does not enforce them; Cloud Firestore does)
 Without the `orders` index the first draft fails with `FailedPrecondition` and the rep session closes with `INTERNAL_ERROR`. The three indexes in `firestore.indexes.json`:

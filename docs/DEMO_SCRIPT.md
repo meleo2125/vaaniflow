@@ -73,6 +73,6 @@ cd services/api
 uv run python ../../scripts/golden_path.py https://<service-url> --owner whatsapp --reset --project <project id>
 ```
 - `--owner whatsapp`: the engine sends one real WhatsApp message to the owner; tap Approve on the verified phone.
-- `--owner erp`: the script approves through `POST /api/approvals/{id}/resolve`; no tap needed (the engine still sends the WhatsApp message if `OWNER_WHATSAPP` is set on the server).
+- `--owner erp`: the script approves through `POST /api/approvals/{id}/resolve` with the owner's own `OWNER_TOKEN` (`X-Owner-Token`, separate from the rep's `DEMO_TOKEN`; the endpoint is closed when `OWNER_TOKEN` is not set on the server); no tap needed (the engine still sends the WhatsApp message if `OWNER_WHATSAPP` is set on the server).
 - `--reset` needs `ALLOW_SEED_RESET=true` on the server. Enable it only while rehearsing and remove it after: `gcloud run services update vaaniflow --update-env-vars=ALLOW_SEED_RESET=true` (and `--remove-env-vars=ALLOW_SEED_RESET`).
 - Typed lines test the engine, the approval path and the read-back; they do not test the microphone, speech recognition or audio latency (D-22).

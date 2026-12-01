@@ -22,6 +22,13 @@ def require_token(x_demo_token: str = Header(default="")) -> None:
         raise HTTPException(status_code=401)
 
 
+def require_owner(x_owner_token: str = Header(default="")) -> None:
+    """The owner's own credential. The rep's DEMO_TOKEN must not approve the rep's own order."""
+    expected = os.getenv("OWNER_TOKEN")
+    if not expected or not compare_digest(expected.encode(), x_owner_token.encode()):
+        raise HTTPException(status_code=401)
+
+
 class Resolution(BaseModel):
     decision: Literal["approve", "reject"]
     by: str
@@ -31,7 +38,7 @@ class Resolution(BaseModel):
 _STATUS = {"OK": 200, "ALREADY_RESOLVED": 409, "EXPIRED": 409, "NOT_FOUND": 404}
 
 
-@router.post("/approvals/{approval_id}/resolve", dependencies=[Depends(require_token)])
+@router.post("/approvals/{approval_id}/resolve", dependencies=[Depends(require_owner)])
 async def resolve(approval_id: str, body: Resolution) -> JSONResponse:
     if body.by != OWNER:
         raise HTTPException(status_code=403, detail="Only the owner resolves approvals")

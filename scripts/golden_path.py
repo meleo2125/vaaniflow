@@ -4,7 +4,7 @@ Runs: order with a read-back, correction that breaches the credit limit, owner a
 after approval, confirm, undo. Every check is computed from the gateway's own events (and, with
 --project, from the Firestore records). A check that cannot be measured is reported as null.
 
-  DEMO_TOKEN must be in the environment. From services/api:
+  DEMO_TOKEN must be in the environment (and OWNER_TOKEN for --owner erp). From services/api:
   uv run python ../../scripts/golden_path.py https://<service-url> --owner whatsapp
   uv run python ../../scripts/golden_path.py http://127.0.0.1:8080 --owner erp --project <id>
 
@@ -276,8 +276,9 @@ async def main() -> int:
     parser.add_argument("--project", help="read stock and outstanding from this Firestore project")
     args = parser.parse_args()
     token = os.getenv("DEMO_TOKEN")
-    if not token:
-        print("Set DEMO_TOKEN first")
+    owner_token = os.getenv("OWNER_TOKEN")
+    if not token or (args.owner == "erp" and not owner_token):
+        print("Set DEMO_TOKEN first (and OWNER_TOKEN for --owner erp)")
         return 2
 
     import httpx
