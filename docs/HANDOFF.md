@@ -83,6 +83,24 @@ Not done / unverified
 
 Next: stage 4 (Cloud Run, needs cloud commands approved one by one).
 
+### Stage 4: prepared in code and docs (1 Dec 2026); nothing run in the cloud yet
+
+What is done (tests: 276 passed with the emulator; ruff clean)
+- Root `Dockerfile` (web build + API, `/srv` layout so `packs/`, `seed/` and `apps/web/dist` resolve), `.dockerignore`, `.gcloudignore` (no `.env*`). The old `services/api/Dockerfile` is removed (it lacked `packs/` and `seed/`). **The image has not been built** (no docker here); first build is Cloud Build in step 4 of the runbook.
+- `app/main.py` serves `apps/web/dist` (`/`, `/rep`, `/trace`, `/erp`, assets) when it exists; `WEB_DIST` overrides.
+- Gateway no longer requires the emulator: `missing_setting()` wants `LIVE_MODEL` and `GCP_PROJECT_ID` or `FIRESTORE_EMULATOR_HOST`.
+- `live_http_options()`: `v1beta` on AI Studio, SDK default on Vertex.
+- `scripts/live_probe.py`: one text turn through the real session config; prints backend, location, model, setup_ms, first_audio_ms (no credentials).
+- `docs/DEPLOY.md` runbook and D-71.
+
+Not done / unverified
+- No cloud command has run. Order in the runbook: read-only checks, Vertex probe (decides location and model ID), identity and secrets, deploy, seed, WhatsApp webhook URL (owner), deployed checks.
+- Vertex Live model ID and region are unknown (D-21). Search did not show `asia-south1` for Live models.
+- `/trace` and `/erp` use emulator Firestore settings in the browser; they will not work on Cloud Firestore until web config and rules are added.
+- Open question: confirm that the deploy project (`gen-lang-client-0871814180`, D-56) is the project that already has billing from SP3 and is not the free-tier Gemini key project. Deploy never changes billing.
+
+Next: owner approves the runbook commands one at a time. Then stage 5.
+
 ## Resume commands
 ```
 cd /home/mukesh/projects/vaaniflow

@@ -49,6 +49,16 @@ def _authorized(ws: WebSocket) -> bool:
     )
 
 
+def missing_setting() -> str | None:
+    """The first required setting the API environment lacks. Firestore is the emulator
+    (FIRESTORE_EMULATOR_HOST) or Cloud Firestore in the project named by GCP_PROJECT_ID."""
+    if not os.getenv("LIVE_MODEL"):
+        return "LIVE_MODEL"
+    if not (os.getenv("GCP_PROJECT_ID") or os.getenv("FIRESTORE_EMULATOR_HOST")):
+        return "GCP_PROJECT_ID or FIRESTORE_EMULATOR_HOST"
+    return None
+
+
 async def _frame(ws: WebSocket) -> dict:
     try:
         data = await ws.receive_json()
@@ -348,9 +358,12 @@ async def rep_socket(ws: WebSocket) -> None:
     await ws.accept(subprotocol=selected)
 
     model = os.getenv("LIVE_MODEL")
-    if not model or not os.getenv("FIRESTORE_EMULATOR_HOST"):
-        missing = "LIVE_MODEL" if not model else "FIRESTORE_EMULATOR_HOST"
-        await _error(ws, "INVALID_STATE", f"Set {missing} in the API environment and restart it.")
+    if (missing := missing_setting()) or not model:
+        await _error(
+            ws,
+            "INVALID_STATE",
+            f"Set {missing or 'LIVE_MODEL'} in the API environment and restart it.",
+        )
         await ws.close(code=1011)
         return
     client: Client | None = None

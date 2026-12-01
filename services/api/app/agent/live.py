@@ -126,6 +126,12 @@ def live_config(
     )
 
 
+def live_http_options() -> types.HttpOptions | None:
+    """AI Studio needs the beta API version. Vertex AI picks its own."""
+    vertex = os.getenv("GOOGLE_GENAI_USE_VERTEXAI", "").lower() in {"1", "true"}
+    return None if vertex else types.HttpOptions(api_version="v1beta")
+
+
 @asynccontextmanager
 async def open_live(
     model: str,
@@ -134,7 +140,7 @@ async def open_live(
     *,
     voice: bool = False,
 ) -> AsyncIterator[LiveSession]:
-    async with genai.Client(http_options=types.HttpOptions(api_version="v1beta")).aio as client:
+    async with genai.Client(http_options=live_http_options()).aio as client:
         async with client.live.connect(
             model=model, config=live_config(pack, prompt, voice=voice)
         ) as session:

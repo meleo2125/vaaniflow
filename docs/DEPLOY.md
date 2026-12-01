@@ -1,0 +1,102 @@
+# Cloud Run deploy runbook (Stage 4 / WP-6.1)
+
+One Cloud Run service serves the API, the WebSocket gateway, the WhatsApp webhook and the built web app (`/rep`).
+Gemini Live runs through **Vertex AI** with the service's own identity, so no Gemini key is deployed.
+
+Rules for this runbook
+- **Every command below is run only after the owner says yes to that command.** Do not batch approvals.
+- **Never link or change billing on the Gemini free-tier key project** (D-45: a $0 Prepay balance stops every key on that billing account). No command here touches billing. If a step reports that billing is off, stop and ask.
+- Secret values are typed at hidden prompts in the owner's own terminal. They are never echoed, logged or passed on the command line.
+- WhatsApp: deploying changes nothing in Meta. Updating the webhook URL is the owner's step (5 below). No message is sent by deploy or by the checks.
+
+## Shape (see D-71)
+
+| Item | Value |
+|---|---|
+| Region | `asia-south1` (Mumbai), same as the existing Native Firestore database (D-46) |
+| Instances | min 1, **max 1**: approval waits, expiry timers and the WhatsApp reply to the voice session live in one process |
+| Resources | 1 vCPU, 1 GiB, request timeout 3600 s, session affinity |
+| Access | public URL. `/ws/rep` needs `DEMO_TOKEN`; the webhook checks `X-Hub-Signature-256` |
+| Identity | runtime service account `vaaniflow-runtime` with `roles/datastore.user`, `roles/aiplatform.user` and per-secret `secretAccessor` |
+| Gemini | `GOOGLE_GENAI_USE_VERTEXAI=true`, `GOOGLE_CLOUD_LOCATION` and `LIVE_MODEL` chosen by the probe in step 2 |
+
+Variables (set once per shell; no secrets):
+
+```bash
+export P=<project id>              # the project that already ran SP3 (D-56), billing already linked
+export R=asia-south1
+export S=vaaniflow
+export SA=vaaniflow-runtime@$P.iam.gserviceaccount.com
+```
+
+## 1. Read-only checks
+```bash
+gcloud auth list --format='value(account,status)'
+gcloud config get project
+gcloud billing projects describe $P --format='value(billingEnabled)'       # read only
+gcloud services list --enabled --project=$P --format='value(config.name)' | grep -E 'run|firestore|secretmanager|cloudbuild|artifactregistry|aiplatform'
+gcloud firestore databases list --project=$P --format='value(name,locationId,type)'
+gcloud run services list --project=$P --region=$R
+```
+Expected: billing already enabled (SP3), a `(default)` database in `asia-south1` of type `FIRESTORE_NATIVE`, no `vaaniflow` service.
+
+## 2. Vertex Live probe (before deploying anything)
+Vertex Live model IDs and regions differ from AI Studio (D-21: untested). Check from the laptop with the owner's Application Default Credentials. The probe sends one text turn through the real session config (tools included) and prints setup time and time to first audio.
+```bash
+gcloud services enable aiplatform.googleapis.com --project=$P
+gcloud auth application-default login
+cd services/api
+GOOGLE_GENAI_USE_VERTEXAI=true GOOGLE_CLOUD_PROJECT=$P GOOGLE_CLOUD_LOCATION=<location> \
+  LIVE_MODEL=<vertex model id> uv run python ../../scripts/live_probe.py
+```
+Try `asia-south1` first, then the nearest region the Vertex locations page lists for Live (`us-central1` is the usual one). Record the working `location` and `model id`; they become `GOOGLE_CLOUD_LOCATION` and `LIVE_MODEL` below. A `404`/`not found` model error means the ID or region is wrong, not that Vertex is broken.
+
+## 3. Identity, secrets, APIs
+```bash
+gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com firestore.googleapis.com --project=$P
+gcloud iam service-accounts create vaaniflow-runtime --project=$P --display-name="VaaniFlow runtime"
+gcloud projects add-iam-policy-binding $P --member=serviceAccount:$SA --role=roles/datastore.user --condition=None
+gcloud projects add-iam-policy-binding $P --member=serviceAccount:$SA --role=roles/aiplatform.user --condition=None
+```
+Secrets, one per value. Run each line in your own terminal and type the value at the hidden prompt:
+```bash
+for N in DEMO_TOKEN WA_PHONE_NUMBER_ID WA_ACCESS_TOKEN WA_VERIFY_TOKEN WA_APP_SECRET OWNER_WHATSAPP; do
+  (read -rs -p "$N: " V && printf '\n' >&2 && test -n "$V" && printf '%s' "$V" \
+    | gcloud secrets create vaaniflow-$N --project=$P --replication-policy=automatic --data-file=-)
+  gcloud secrets add-iam-policy-binding vaaniflow-$N --project=$P --member=serviceAccount:$SA --role=roles/secretmanager.secretAccessor
+done
+```
+If a secret already exists, `create` fails and nothing is overwritten.
+
+## 4. Build and deploy
+From the repo root. The root `Dockerfile` builds the web app and the API; `.gcloudignore` keeps `.env*`, tests and docs out of the upload.
+```bash
+gcloud run deploy $S --project=$P --region=$R --source=. --allow-unauthenticated \
+  --service-account=$SA --cpu=1 --memory=1Gi --min=1 --max=1 --timeout=3600 --session-affinity \
+  --set-env-vars=GCP_PROJECT_ID=$P,GOOGLE_GENAI_USE_VERTEXAI=true,GOOGLE_CLOUD_PROJECT=$P,GOOGLE_CLOUD_LOCATION=<location>,LIVE_MODEL=<model id> \
+  --set-secrets=DEMO_TOKEN=vaaniflow-DEMO_TOKEN:latest,WA_PHONE_NUMBER_ID=vaaniflow-WA_PHONE_NUMBER_ID:latest,WA_ACCESS_TOKEN=vaaniflow-WA_ACCESS_TOKEN:latest,WA_VERIFY_TOKEN=vaaniflow-WA_VERIFY_TOKEN:latest,WA_APP_SECRET=vaaniflow-WA_APP_SECRET:latest,OWNER_WHATSAPP=vaaniflow-OWNER_WHATSAPP:latest
+export URL=$(gcloud run services describe $S --project=$P --region=$R --format='value(status.url)')
+curl -s $URL/health        # {"status":"ok"}
+```
+`FIRESTORE_EMULATOR_HOST` must stay unset on Cloud Run. If the build fails on a Cloud Build storage permission, the SP3 README (D-40) records the scoped `storage.objectViewer` grant; ask before adding it.
+
+## 5. Seed and point WhatsApp at the service
+Seed Cloud Firestore from the laptop (create-only, fails if documents exist, never `--reset` against cloud):
+```bash
+cd services/api && uv run python ../../scripts/seed.py --project=$P
+```
+Webhook (owner, in the Meta console): Callback URL `$URL/webhooks/whatsapp`, verify token = the `WA_VERIFY_TOKEN` secret value. Send "hi" from the owner's phone to the test number first (24-hour window, SETUP section 5).
+
+## 6. Deployed checks
+1. `GET $URL/health` returns ok; `$URL/rep` loads.
+2. Typed session from `/rep` with the demo token: "Sharma ji 5 bag 10 kilo atta" then "haan". Expect a verified order ID.
+3. Vertex Live from inside Cloud Run: open a voice session on a phone over mobile data and check `session.ready` carries the Vertex model.
+4. Approval: golden-path order (₹12,900, C-001). **One real WhatsApp send to the owner, only with the owner's explicit OK for that run.**
+
+Known gaps: `/trace` and `/erp` read Firestore from the browser with emulator settings, so they do not work against Cloud Firestore until web Firestore config and rules are added (not part of this stage). Expiry timers are in-process; a restart loses a pending approval's timer.
+
+## Teardown (owner asks first)
+```bash
+gcloud run services update $S --project=$P --region=$R --min=0        # stop idle cost
+gcloud run services delete $S --project=$P --region=$R                # remove the service
+```
