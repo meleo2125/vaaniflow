@@ -1,4 +1,6 @@
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -27,9 +29,25 @@ def mount_web(api: FastAPI, dist: Path) -> None:
 
 
 mcp_http = McpHttp()
-app = FastAPI(title="VaaniFlow API", lifespan=mcp_http.lifespan)
-# Read-only MCP for the Ops agent. Off (404) unless MCP_TOKEN is set. Before the web mount at "/".
+ops_http = McpHttp(
+    tools_pack="ops_agent_text",
+    token_env="OPS_MCP_TOKEN",
+    session="mcp-ops",
+    not_same_as="MCP_TOKEN",
+)
+
+
+@asynccontextmanager
+async def lifespan(api: FastAPI) -> AsyncIterator[None]:
+    async with mcp_http.lifespan(api), ops_http.lifespan(api):
+        yield
+
+
+app = FastAPI(title="VaaniFlow API", lifespan=lifespan)
+# Read-only MCP: /mcp (catalog reads, MCP_TOKEN) and /mcp/ops (the owner's reads for the Ops
+# agent, OPS_MCP_TOKEN). Each is off (404) unless its token is set. Before the web mount at "/".
 app.router.routes.append(Route("/mcp", mcp_http))
+app.router.routes.append(Route("/mcp/ops", ops_http))
 app.include_router(api_router)
 app.include_router(whatsapp_router)
 app.include_router(gateway_router)

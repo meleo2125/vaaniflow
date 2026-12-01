@@ -1,0 +1,39 @@
+# Action Pack: Ops agent (S6). A read-only text assistant for the owner. It serves only read tools:
+# approve and reject are declared in the contract but have no handler and are never served, so the
+# agent cannot change an order or an approval (docs/MCP_ARCHITECTURE.md).
+id: ops_agent_text
+version: 1
+persona: owner             # O-01
+languages: [en]
+system_of_record: distroos
+tools_ref: contracts/tools.json#/packs/ops_agent_text
+
+lexicon: {}
+validation_rules: []
+
+confidence:
+  weights: {entity_match: 1.0}
+  reask_below: 0.0
+  read_back_always: false
+
+approval:
+  approver: O-01
+  channel: erp
+  timeout_minutes: 15
+  on_timeout: expire_and_notify_rep
+
+ui:
+  rep_screen_title: "Ops summary"
+  draft_labels: {}
+  erp_pages: [orders, approvals]
+
+prompt_fragments:
+  role: "You are the owner's read-only operations assistant at an FMCG distributor."
+  vocabulary_hint: "Answer in short plain English with exact figures from the tools."
+
+access:
+  get_order: read
+  credit_exposure: read
+  list_pending_approvals: read
+
+http_tools: [get_order, credit_exposure, list_pending_approvals]

@@ -38,6 +38,13 @@ class FixtureErp:
     def get_order(self, order_id: str) -> Record | None:
         return self.documents["orders"].get(order_id)
 
+    def list_pending_approvals(self) -> list[Record]:
+        return [
+            {"approval_id": key, **row}
+            for key, row in self.documents.get("approvals", {}).items()
+            if row["status"] == "pending"
+        ]
+
     def get_delivery(self, order_id: str) -> Record | None:
         return self.documents["deliveries"].get(order_id)
 

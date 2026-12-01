@@ -34,17 +34,23 @@ from app.tool_models import (
     ApprovalReason,
     ConfirmOrderData,
     ConfirmOrderInput,
+    CreditExposureData,
+    CustomerInput,
     CustomerMatch,
     DraftData,
     DraftOrderData,
     EditDraftLineInput,
     FindCustomerData,
     FindSkuData,
+    GetOrderData,
     ListCustomersData,
     ListCustomersInput,
     OpenToolData,
+    OrderInput,
     OrderLine,
     OrderRow,
+    PendingApprovalRow,
+    PendingApprovalsData,
     ReadbackData,
     RecentOrdersData,
     RequestApprovalData,
@@ -55,6 +61,7 @@ from app.tool_models import (
     SlateLine,
     StockCheckData,
     StockRow,
+    StoredOrderLine,
     ToolFailure,
     ToolResult,
     ToolSuccess,
@@ -926,6 +933,97 @@ class OrderEngine:
         ]
         return ToolSuccess[StockCheckData](
             ok=True, code="OK", message="Stock read.", data=StockCheckData(matches=rows)
+        )
+
+    @_traced
+    def credit_exposure(self, proposal: dict[str, object]) -> ToolResult[CreditExposureData]:
+        """Read only: a retailer's credit limit, outstanding and overdue amounts."""
+        try:
+            args = CustomerInput.model_validate(proposal)
+        except ValidationError:
+            return _failure("INVALID_STATE", "Use a customer ID such as C-001.")
+        row = self.erp.get_customer(args.customer_id)
+        if row is None:
+            return _failure("NOT_FOUND", "No customer has that ID.")
+        limit, outstanding = int(row["credit_limit"]), int(row["outstanding"])
+        return ToolSuccess[CreditExposureData](
+            ok=True,
+            code="OK",
+            message="Credit read.",
+            data=CreditExposureData(
+                customer_id=args.customer_id,
+                name=str(row["name"]),
+                status=str(row.get("status", "active")),
+                credit_limit=limit,
+                outstanding=outstanding,
+                available=limit - outstanding,
+                overdue=int(row.get("overdue", 0)),
+            ),
+        )
+
+    @_traced
+    def get_order(self, proposal: dict[str, object]) -> ToolResult[GetOrderData]:
+        """Read only: one order with its lines, status and approval."""
+        try:
+            args = OrderInput.model_validate(proposal)
+        except ValidationError:
+            return _failure("INVALID_STATE", "Use an order ID such as A-1042.")
+        order = self.erp.get_order(args.order_id)
+        if order is None:
+            return _failure("NOT_FOUND", "No order has that ID.")
+        try:
+            customer = self.erp.get_customer(str(order["customer_id"])) or {}
+            approval_id = order.get("approval_id")
+            data = GetOrderData(
+                order_id=args.order_id,
+                customer_id=str(order["customer_id"]),
+                customer_name=str(customer.get("name", order["customer_id"])),
+                status=order["status"],
+                total=int(order["total"]),
+                lines=[
+                    StoredOrderLine.model_validate(
+                        {k: v for k, v in dict(line).items() if k in StoredOrderLine.model_fields}
+                    )
+                    for line in order["lines"]
+                ],
+                placed_at=order["created_at"].isoformat(),
+                approval_id=str(approval_id) if approval_id else None,
+            )
+        except (KeyError, AttributeError, TypeError, ValueError, ValidationError):
+            return _failure("INVALID_STATE", "That order record is incomplete.")
+        return ToolSuccess[GetOrderData](ok=True, code="OK", message="Order read.", data=data)
+
+    @_traced
+    def list_pending_approvals(
+        self, proposal: dict[str, object]
+    ) -> ToolResult[PendingApprovalsData]:
+        """Read only: approvals waiting for the owner, oldest first, at most 20."""
+        if proposal:
+            return _failure("INVALID_STATE", "This tool takes no arguments.")
+        rows = self.erp.list_pending_approvals()
+        shown: list[PendingApprovalRow] = []
+        for row in sorted(rows, key=lambda r: str(r.get("created_at", "")))[:20]:
+            try:
+                order = self.erp.get_order(str(row["order_id"]))
+                customer = self.erp.get_customer(str(row["customer_id"])) or {}
+                shown.append(
+                    PendingApprovalRow(
+                        approval_id=str(row["approval_id"]),
+                        order_id=str(row["order_id"]),
+                        customer_id=str(row["customer_id"]),
+                        customer_name=str(customer.get("name", row["customer_id"])),
+                        reason_code=str(row["reason_code"]),
+                        order_total=int(order["total"]) if order else None,
+                        requested_at=row["created_at"].isoformat(),
+                    )
+                )
+            except (KeyError, AttributeError, TypeError, ValueError, ValidationError):
+                continue  # a malformed record is left out of the list, not reported as zero
+        return ToolSuccess[PendingApprovalsData](
+            ok=True,
+            code="OK",
+            message=f"{len(rows)} approvals waiting.",
+            data=PendingApprovalsData(approvals=shown, total=len(rows)),
         )
 
     @_traced

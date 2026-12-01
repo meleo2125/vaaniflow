@@ -407,6 +407,53 @@ type ToolResult[DataT: ToolData] = Annotated[
 ]
 
 
+class PendingApprovalRow(ToolModel):
+    approval_id: str
+    order_id: str
+    customer_id: str
+    customer_name: str
+    reason_code: str
+    order_total: int | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+    requested_at: str
+
+
+class PendingApprovalsData(ToolData):
+    approvals: list[PendingApprovalRow]
+    total: int
+
+
+class StoredOrderLine(ToolModel):
+    """A line as stored. Seed orders carry no name or unit, so those are optional here."""
+
+    sku_id: str
+    qty: int
+    price: int
+    line_total: int
+    name: str | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+    unit: str | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+
+
+class GetOrderData(ToolData):
+    order_id: str
+    customer_id: str
+    customer_name: str
+    status: OrderStatus
+    total: int
+    lines: list[StoredOrderLine]
+    placed_at: str
+    approval_id: str | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+
+
+class CreditExposureData(ToolData):
+    customer_id: str
+    name: str
+    status: str
+    credit_limit: int
+    outstanding: int
+    available: int
+    overdue: int
+
+
 TOOL_MODELS: dict[str, tuple[type[ToolInput], object]] = {
     "find_customer": (QueryInput, ToolResult[FindCustomerData]),
     "find_sku": (QueryInput, ToolResult[FindSkuData]),
@@ -428,9 +475,9 @@ TOOL_MODELS: dict[str, tuple[type[ToolInput], object]] = {
     "record_cod": (RecordCodInput, ToolResult[OpenToolData]),
     "report_delivery_exception": (ReportDeliveryExceptionInput, ToolResult[OpenToolData]),
     "reschedule_delivery": (RescheduleDeliveryInput, ToolResult[OpenToolData]),
-    "list_pending_approvals": (ToolInput, ToolResult[OpenToolData]),
-    "get_order": (OrderInput, ToolResult[OpenToolData]),
+    "list_pending_approvals": (ToolInput, ToolResult[PendingApprovalsData]),
+    "get_order": (OrderInput, ToolResult[GetOrderData]),
     "approve": (ApprovalInput, ToolResult[OpenToolData]),
     "reject": (RejectInput, ToolResult[OpenToolData]),
-    "credit_exposure": (CustomerInput, ToolResult[OpenToolData]),
+    "credit_exposure": (CustomerInput, ToolResult[CreditExposureData]),
 }

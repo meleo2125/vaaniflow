@@ -138,7 +138,8 @@ Next, in the agreed order: (1) done: redeploy and cloud golden path, (2) done: c
 - Phone test (local uvicorn with `ORDER_TOOL=mcp`, tunnel): orders, read-back, confirm, retailer list, stock, Hindi turns, and two undos worked. Problems found and fixed: "कैंसिल कर दो" was not an undo command; the latest-order pick included undone orders; an unclear turn ("यस") cancelled the offer; a bare yes dead-ended. Traces in the emulator (`demo-no-project`) showed each cause.
 - Start it: `cd services/api; set -a; source ../../.env; set +a; ORDER_TOOL=mcp uv run uvicorn app.main:app --port 8080`.
 - Read-only HTTP `/mcp` (D-87): built, tested with the real app and emulator data through a test client; set `MCP_TOKEN` to turn it on (see DEPLOY). Not tried with a real MCP client or the Ops agent.
-- Not done: the ADK Ops agent (S6, WP-5.4; it needs `get_order`, `credit_exposure`, `list_pending_approvals` as read tools first); a Cloud Run revision with `ORDER_TOOL=mcp` (needs the owner's yes; a source deploy with no flags keeps env and secrets, `--set-secrets` would drop `OWNER_TOKEN`); the model's own wording of the undo offer is only checked on one phone run.
+- **S6 Ops agent (D-88, 2 Dec 2026): built, not run on a real model.** Needs `OPS_MODEL`, `OPS_MCP_TOKEN`, `OWNER_TOKEN` in the uvicorn shell (see DEPLOY). Then `scripts/ops_check.py` gives the measured acceptance. Cloud Run run still to do (WP-6.1).
+- Not done: a Cloud Run revision with `ORDER_TOOL=mcp` (needs the owner's yes; a source deploy with no flags keeps env and secrets, `--set-secrets` would drop `OWNER_TOKEN`); the model's own wording of the undo offer is only checked on one phone run.
 - Branch base: it sits on `wp-3-1-voice-gateway` (6 commits), which is not merged to `main`.
 
 ## Resume commands

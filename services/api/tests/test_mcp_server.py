@@ -193,7 +193,10 @@ def test_a_gate_refusal_helper_only_uses_contract_codes() -> None:
 
 def test_every_tool_the_pack_serves_has_its_required_class() -> None:
     pack = load_pack("distributor_orders")
-    assert pack.access == REQUIRED_ACCESS
+    assert pack.access == {name: REQUIRED_ACCESS[name] for name in pack.access}
+    assert not {"get_order", "credit_exposure", "list_pending_approvals"} & set(pack.access), (
+        "the voice model never gets the owner's tools"
+    )
     assert set(pack.access) <= set(pack.tools)
     assert {n for n, a in pack.access.items() if a == "read"} == READ
     assert set(pack.read_tools) <= READ

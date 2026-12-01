@@ -50,6 +50,8 @@ def dispatch(
         if isinstance(query, str):
             read = engine.stock_check if name == "stock_check" else engine.recent_orders
             return read(query).model_dump(mode="json")
+    elif name in ("get_order", "credit_exposure", "list_pending_approvals"):
+        return getattr(engine, name)(dict(args)).model_dump(mode="json")
     elif name == "draft_order":
         return engine.draft_order(args, evidence=evidence).model_dump(mode="json")
     elif name == "update_order":
@@ -79,7 +81,16 @@ def dispatch(
 
 # Pure catalog reads: they change no engine state, so a batch of them may run at once.
 READ_ONLY_TOOLS = frozenset(
-    {"find_customer", "find_sku", "list_customers", "stock_check", "recent_orders"}
+    {
+        "find_customer",
+        "find_sku",
+        "list_customers",
+        "stock_check",
+        "recent_orders",
+        "get_order",
+        "credit_exposure",
+        "list_pending_approvals",
+    }
 )
 
 

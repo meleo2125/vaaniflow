@@ -45,7 +45,7 @@ def test_load_delivery_policy_and_lexicon() -> None:
     assert [rule.tier for rule in pack.validation_rules if rule.id == "D-COD-MAX"] == ["T3"]
 
 
-@pytest.mark.parametrize("pack_id", ["missing_pack", "../contracts", "ops_agent_text"])
+@pytest.mark.parametrize("pack_id", ["missing_pack", "../contracts"])
 def test_load_pack_rejects_unknown_pack(pack_id: str) -> None:
     with pytest.raises(ValueError, match="Unknown action pack"):
         load_pack(pack_id)

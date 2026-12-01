@@ -28,14 +28,14 @@ ROUTE = 4
 SESSION = "mcp-http"
 
 
-def default_engine(traces: TraceWriter | None = None) -> OrderEngine:
+def default_engine(traces: TraceWriter | None = None, session: str = SESSION) -> OrderEngine:
     """An engine for reads: the ERP connector and the pack, no Firestore client, no rep."""
     project = os.getenv("GCP_PROJECT_ID") or "demo-no-project"
     return OrderEngine(
         FirestoreConnector(project),
         load_pack(PACK),
-        session_id=SESSION,
-        draft_id="DR-mcp-http",
+        session_id=session,
+        draft_id=f"DR-{session}",
         route=ROUTE,
         emit_trace=(traces or TraceWriter()).emit,
     )
@@ -52,20 +52,40 @@ def _token_ok(scope: Scope, expected: str) -> bool:
 class McpHttp:
     """ASGI app for POST /mcp. Stateless JSON responses: each call stands alone."""
 
-    def __init__(self, make_engine: Callable[[TraceWriter], OrderEngine] | None = None) -> None:
-        self._make_engine = make_engine or (lambda traces: default_engine(traces))
+    def __init__(
+        self,
+        make_engine: Callable[[TraceWriter], OrderEngine] | None = None,
+        *,
+        tools_pack: str = PACK,
+        token_env: str = "MCP_TOKEN",
+        session: str = SESSION,
+        not_same_as: str | None = None,
+    ) -> None:
+        """`tools_pack` names the pack whose `http_tools` are served; the engine always reads the
+        distributor's records. `token_env` names the variable holding this route's bearer token."""
+        self._make_engine = make_engine or (lambda traces: default_engine(traces, session))
+        self._not_same_as = not_same_as
+        self._tools_pack = tools_pack
+        self._token_env = token_env
         self._manager: StreamableHTTPSessionManager | None = None
 
     @asynccontextmanager
     async def lifespan(self, app: FastAPI) -> AsyncIterator[None]:
-        if not os.getenv("MCP_TOKEN"):
+        if not os.getenv(self._token_env):
+            yield
+            return
+        if self._not_same_as and os.getenv(self._not_same_as) == os.getenv(self._token_env):
+            # One credential must not open both routes.
+            logger.error(
+                "%s equals %s: the route stays closed (404)", self._token_env, self._not_same_as
+            )
             yield
             return
         traces = TraceWriter()
         try:
             engine = self._make_engine(traces)
             manager = StreamableHTTPSessionManager(
-                build_read_server(engine, engine.pack),
+                build_read_server(engine, load_pack(self._tools_pack)),
                 json_response=True,
                 stateless=True,
                 # The bearer token is the protection; a public host name is expected here.
@@ -86,7 +106,7 @@ class McpHttp:
             traces.close()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        expected = os.getenv("MCP_TOKEN")
+        expected = os.getenv(self._token_env)
         manager = self._manager
         if scope["type"] != "http" or not expected or manager is None:
             await PlainTextResponse("Not found", status_code=404)(scope, receive, send)

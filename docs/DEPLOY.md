@@ -71,6 +71,8 @@ Optional `OWNER_TOKEN` (secret `vaaniflow-OWNER_TOKEN`, same pattern): the owner
 
 Optional `MCP_TOKEN`: the bearer token for the read-only MCP endpoint `POST /mcp` (stateless streamable HTTP, JSON). It serves only `find_customer`, `find_sku`, `list_customers`, `stock_check` and `recent_orders`, from an engine with no Firestore client. Without `MCP_TOKEN` the route answers 404 and no engine is built. It is separate from `DEMO_TOKEN` and `OWNER_TOKEN`; neither opens it. Clients send `Authorization: Bearer <token>`. Local check: set `MCP_TOKEN` in the shell that starts uvicorn, then `claude mcp add --transport http vaaniflow http://127.0.0.1:8080/mcp --header "Authorization: Bearer $MCP_TOKEN"`. Not set on Cloud Run yet.
 
+Ops agent (S6): `OPS_MCP_TOKEN` (bearer for `POST /mcp/ops`, which serves only `get_order`, `credit_exposure`, `list_pending_approvals`; 404 when unset, separate from `MCP_TOKEN`), `OPS_MODEL` (a text model your key can use; no default, nothing is hard-coded), and `OWNER_TOKEN` for `POST /api/ops/ask`. The agent calls its own `/mcp/ops` on `127.0.0.1:$PORT` unless `OPS_MCP_URL` is set. Missing `OPS_MODEL` or `OPS_MCP_TOKEN` gives 503 naming the variable. Check: `OWNER_TOKEN=... uv run python ../../scripts/ops_check.py http://127.0.0.1:8080 --project demo-no-project`. Not set on Cloud Run yet; the Cloud Run check completes S6 (WP-6.1).
+
 ## 3b. Firestore indexes (the emulator does not enforce them; Cloud Firestore does)
 Without the `orders` index the first draft fails with `FailedPrecondition` and the rep session closes with `INTERNAL_ERROR`. The three indexes in `firestore.indexes.json`:
 ```bash
