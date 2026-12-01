@@ -13,10 +13,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
+from app.agent.evidence import is_affirmative
 from app.connectors.firestore import Record
 from app.engine.confidence import SpeechEvidence
 from app.engine.disambiguation import Candidate, ResolutionContext, resolve_entity
-from app.engine.matching import contains, mass_unit, phonetic, tokens
+from app.engine.matching import contains, mass_unit, phonetic, singular, tokens
 from app.packs import ActionPack
 from app.tool_models import EntityRefInput, UpdateItemInput, UpdateOrderInput
 
@@ -30,7 +31,7 @@ def _forms(text: str, pack: ActionPack) -> tuple[str, ...]:
     """Comparable word forms: spoken numbers as digits, units unified, scripts transliterated."""
     numbers = pack.lexicon["number_words"]
     return tuple(
-        phonetic(str(numbers[word]) if isinstance(numbers.get(word), int) else word)
+        phonetic(str(numbers[word]) if isinstance(numbers.get(word), int) else singular(word))
         for word in _words(text)
     )
 
@@ -289,11 +290,23 @@ class SlateMerge:
         slate = self.slate
         slate.unplaced = ()
         slate.record_turn(self.evidence)
+        if is_affirmative(self.evidence.transcript or ""):
+            self._accept_single_suggestion()
         self.multi = sum(1 for item in patch.items or [] if item.qty) > 1
         if patch.customer is not None:
             self._customer(patch.customer)
         for item in patch.items or []:
             self._item(item)
+
+    def _accept_single_suggestion(self) -> None:
+        """D-80: a bare yes accepts a product the engine offered as the only match. It never
+        picks between several, and the words it rests on are the ones the rep said earlier."""
+        self.slate.lines = [
+            replace(line, sku_id=line.options[0], options=())
+            if line.sku_id is None and len(line.options) == 1
+            else line
+            for line in self.slate.lines
+        ]
 
     def _customer(self, ref: EntityRefInput) -> None:
         slate = self.slate

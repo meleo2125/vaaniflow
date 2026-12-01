@@ -636,6 +636,19 @@ class OrderEngine:
         """End of session: an unfinished approval must not keep stock reserved."""
         self._supersede_approval()
 
+    @staticmethod
+    def _reask(draft: Draft, slots: list) -> str | None:
+        """Tell the model what to ask when the rep's words did not back a line (D-80)."""
+        names = {line.sku_id: line.name for line in draft.lines}
+        wanted = sorted({names[s.sku_id] for s in slots if s.sku_id in names})
+        if not wanted:
+            return None
+        return (
+            f"I could not match what the rep said to {' and '.join(wanted)}. Ask the rep to repeat "
+            "the product and quantity in one short sentence, then call update_order with exactly "
+            "what they say. A bare yes does not confirm this."
+        )
+
     def _readback_text(self, draft: Draft) -> str | None:
         customer = self.erp.get_customer(draft.customer_id)
         if customer is None:
@@ -836,7 +849,13 @@ class OrderEngine:
             if status == "ambiguous":
                 options = [sku_rows[option].name for option in line.options]
                 ambiguous.append(Ambiguity(slot=line.key, options=options))
-                asks.append(f"which product, {' or '.join(options)}")
+                if len(options) == 1:
+                    asks.append(
+                        f"a yes or no: is it {options[0]}? On a yes call update_order with an "
+                        "empty patch"
+                    )
+                else:
+                    asks.append(f"which product, {' or '.join(options)}")
             elif status == "not_found":
                 missing.append(f"{line.key}.sku")
                 asks.append("the product name again")
@@ -961,7 +980,7 @@ class OrderEngine:
                 "next": (
                     "Speak the speak field exactly, ask 'Confirm karun?' and wait for the rep."
                     if speak
-                    else validation.next
+                    else self._reask(draft, validation.low_confidence_slots) or validation.next
                 ),
             }
         )
