@@ -130,3 +130,10 @@ test('the one line summary names the facts a judge looks for', () => {
   assert.equal(long.length, 90)
   assert.ok(long.endsWith('...'))
 })
+
+test('the conversation reads as quoted words, the rep first and then the agent', () => {
+  const heard = traceData({ kind: 'heard', actor: 'system', name: 'transcript_final', detail: { chars: 12, text: 'Sharma ji 5 bag' } })
+  const spoken = traceData({ kind: 'speak', actor: 'agent', name: 'agent_text', detail: { text: 'Confirm karun?' } })
+  assert.equal(describeEvent(parseTraceEvent('h', heard)!), 'Rep: "Sharma ji 5 bag"')
+  assert.equal(describeEvent(parseTraceEvent('s', spoken)!), 'Agent: "Confirm karun?"')
+})

@@ -37,6 +37,10 @@ const FACTS = ['code', 'tier', 'order_id', 'approval_id', 'decision', 'via', 'st
 /** One short line of what matters in an event, without the raw JSON. */
 export function describeEvent(event: TraceEvent): string {
   const { detail } = event
+  if (typeof detail.text === 'string') {
+    if (event.name === 'transcript_final') return `Rep: "${detail.text}"`
+    if (event.name === 'agent_text') return `Agent: "${detail.text}"`
+  }
   if (event.name === 'claim_blocked') return `${detail.kind} claim blocked: "${detail.phrase}"`
   if (event.kind === 'tool_call' && detail.args && typeof detail.args === 'object') {
     const args = JSON.stringify(detail.args)

@@ -86,6 +86,9 @@ class TypedSession:
 
     async def _agent_text(self, text: str) -> None:
         await self.ws.send_json({"type": "transcript.agent", "text": text, "final": True})
+        self.engine.emit_trace(
+            self.engine.session_id, "speak", "agent", "agent_text", "ok", 0, {"text": text[:1000]}
+        )
 
     async def _order_update(self, data: dict) -> None:
         await self.ws.send_json(
@@ -131,6 +134,15 @@ class TypedSession:
         self.engine.record_user_turn(text if is_yes else "")
         await self.ws.send_json(
             {"type": "transcript.user", "text": text, "lang": "hi-en", "final": True}
+        )
+        self.engine.emit_trace(
+            self.engine.session_id,
+            "heard",
+            "system",
+            "transcript_final",
+            "ok",
+            0,
+            {"chars": len(text), "text": text[:1000]},
         )
         await self.ws.send_json({"type": "state", "value": "thinking"})
         if is_yes:
