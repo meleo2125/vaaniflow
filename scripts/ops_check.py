@@ -67,6 +67,11 @@ def main() -> int:
     if not token:
         print("Set OWNER_TOKEN first")
         return 2
+    if args.project.startswith("demo-") and not os.getenv("FIRESTORE_EMULATOR_HOST"):
+        print(
+            "demo-* projects exist only in the emulator: set FIRESTORE_EMULATOR_HOST=localhost:8081"
+        )
+        return 2
     from google.cloud.firestore import Client
 
     db = Client(project=args.project)
