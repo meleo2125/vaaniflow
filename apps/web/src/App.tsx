@@ -1,9 +1,8 @@
 import { lazy, Suspense } from 'react'
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom'
 import Rep from './routes/Rep'
-import Trace from './routes/Trace'
-
 const Erp = lazy(() => import('./routes/Erp'))
+const Trace = lazy(() => import('./routes/Trace'))
 
 export default function App() {
   return (
@@ -25,7 +24,11 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Navigate to="/rep" replace />} />
           <Route path="/rep" element={<Rep />} />
-          <Route path="/trace" element={<Trace />} />
+          <Route path="/trace" element={
+            <Suspense fallback={<p className="panel notice" role="status">Loading Trace…</p>}>
+              <Trace />
+            </Suspense>
+          } />
           <Route path="/erp" element={
             <Suspense fallback={<p className="panel notice" role="status">Loading Orders…</p>}>
               <Erp />

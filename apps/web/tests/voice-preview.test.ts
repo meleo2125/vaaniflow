@@ -26,7 +26,7 @@ test('voice preview adds authentication only to same-origin loopback WebSockets'
     assert.equal(await bypass({ ...req, socket: { ...req.socket, remoteAddress: '192.0.2.1' } }), false)
     assert.equal(await bypass({ ...req, headers: { ...req.headers, 'x-forwarded-for': '192.0.2.1' } }), false)
     const preview = configure({ command: 'serve', mode: 'production', isPreview: true })
-    assert.deepEqual(Object.keys(preview.server?.proxy ?? {}), ['/ws'])
+    assert.deepEqual(Object.keys(preview.server?.proxy ?? {}), ['/ws', '/api'])
   } finally {
     if (previous === undefined) delete process.env.DEMO_TOKEN
     else process.env.DEMO_TOKEN = previous

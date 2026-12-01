@@ -38,6 +38,18 @@ class Resolution(BaseModel):
 _STATUS = {"OK": 200, "ALREADY_RESOLVED": 409, "EXPIRED": 409, "NOT_FOUND": 404}
 
 
+@router.get("/web-config")
+async def web_config() -> dict[str, str]:
+    """What the browser needs to read Firestore. Public identifiers only, never a secret."""
+    emulator = os.getenv("FIRESTORE_EMULATOR_HOST")
+    config = {"projectId": os.getenv("GCP_PROJECT_ID") or "demo-no-project"}
+    if emulator:
+        config["emulatorHost"] = emulator
+    elif key := os.getenv("FIREBASE_WEB_API_KEY"):
+        config["apiKey"] = key
+    return config
+
+
 @router.post("/approvals/{approval_id}/resolve", dependencies=[Depends(require_owner)])
 async def resolve(approval_id: str, body: Resolution) -> JSONResponse:
     if body.by != OWNER:

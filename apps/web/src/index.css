@@ -145,3 +145,53 @@ tbody tr:hover { background: #f5faf8; }
 .rep-conversation li { padding-block: .625rem; border-bottom: 1px solid var(--line); }
 .rep-conversation p { margin: .25rem 0 0; overflow-wrap: anywhere; }
 .rep-feedback { margin: .75rem 0 0; color: var(--muted); }
+
+/* Rep: draft card and the claim flag */
+.rep-actions { display: flex; align-items: center; gap: .75rem; }
+.rep-actions a { color: var(--accent); font-weight: 600; }
+.draft-card { margin-bottom: 1rem; padding: 1rem; border: 1px solid var(--line); border-radius: .75rem; background: #fff; }
+.draft-card header { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; }
+.draft-card h2 { margin: 0; font-size: 1.05rem; }
+.draft-version { color: var(--muted); font-size: .85rem; }
+.draft-card table { min-width: 0; margin-top: .5rem; }
+.draft-card th, .draft-card td { padding: .5rem .25rem; white-space: normal; }
+.draft-card tfoot th, .draft-card tfoot td { border-top: 1px solid var(--line); font-weight: 650; }
+.draft-credit { margin: .5rem 0 0; color: var(--muted); }
+.draft-credit[data-over="true"] { color: #8d372d; font-weight: 650; }
+.draft-issues { margin: .5rem 0 0; padding: 0; list-style: none; }
+.draft-issues li { margin-top: .25rem; }
+.tier { display: inline-block; padding: .05rem .4rem; border-radius: .4rem; background: #eef2f1; font-size: .75rem; font-weight: 700; }
+.tier[data-tier="T2"] { background: #fff0cb; color: #734b0c; }
+.tier[data-tier="T3"] { background: #fce8e4; color: #8d372d; }
+.draft-approval { margin: .625rem 0 0; font-weight: 650; }
+.draft-approval[data-status="pending"] { color: #734b0c; }
+.draft-approval[data-status="approved"] { color: #18563e; }
+.draft-approval[data-status="rejected"] { color: #8d372d; }
+.claim-flag { margin: 0 0 .75rem; padding: .625rem .75rem; border: 1px solid #d9877a; border-radius: .5rem; background: #fce8e4; color: #6e2a20; }
+.claim-flag button { margin-left: .75rem; padding: .15rem .6rem; border: 1px solid currentColor; border-radius: .4rem; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+
+/* ERP: sections, decisions and a flash when a number moves */
+.erp-section { margin-top: 1.5rem; }
+.erp-section h2 { margin: 0; font-size: 1.15rem; }
+.decision { display: flex; gap: .5rem; }
+.decision button { padding: .35rem .8rem; border: 1px solid var(--accent); border-radius: .5rem; background: var(--accent); color: #fff; font: inherit; cursor: pointer; }
+.decision button.secondary { background: #fff; color: var(--accent); }
+.decision button:disabled { opacity: .55; cursor: default; }
+.owner-token { max-width: 24rem; margin-top: .75rem; }
+.owner-token input { display: block; width: 100%; margin-top: .4rem; padding: .5rem .6rem; border: 1px solid var(--line); border-radius: .5rem; font: inherit; }
+[data-over="true"] { color: #8d372d; font-weight: 650; }
+@keyframes flash { from { background: #fff0cb; } to { background: transparent; } }
+tr[data-flash="true"] { animation: flash 2.2s ease-out; }
+
+/* Trace */
+.session-id { padding: .1rem .45rem; border-radius: .4rem; background: #eef2f1; }
+.trace-chips { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 1rem; padding: 0; list-style: none; }
+.trace-chips li { padding: .25rem .65rem; border-radius: 999px; background: #eef2f1; font-size: .85rem; }
+.trace-chips li[data-on="true"] { background: #fff0cb; color: #734b0c; font-weight: 650; }
+.trace-chips li[data-on="true"][data-bad="true"] { background: #fce8e4; color: #8d372d; }
+.trace-detail { white-space: normal; min-width: 14rem; }
+.actor { padding: .05rem .5rem; border-radius: .4rem; background: #eef2f1; font-size: .8rem; }
+.actor[data-actor="human"] { background: #dff2e8; color: #18563e; }
+.actor[data-actor="rule"] { background: #e6eefb; color: #264f8c; }
+.trace-row[data-status="gate"], .trace-row[data-kind="human_gate"] { background: #fff0cb; }
+.trace-row[data-status="error"], .trace-row[data-claim="true"] { background: #fce8e4; }

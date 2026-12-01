@@ -7,7 +7,7 @@ const loopback = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
 
 export default defineConfig(({ command, mode, isPreview }) => {
-  const proxy: Record<string, ProxyOptions> = { '/ws': api }
+  const proxy: Record<string, ProxyOptions> = { '/ws': api, '/api': { target: api.target } }
   if (command === 'serve' && !isPreview) {
     const token = process.env.DEMO_TOKEN ?? loadEnv(mode, repoRoot, 'DEMO_TOKEN').DEMO_TOKEN
     if (token) {

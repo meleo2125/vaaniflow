@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { Link } from 'react-router-dom'
+import DraftCard from '../components/DraftCard'
+import type { Approval } from '../components/DraftCard'
+import { parseDraft } from '../draft'
+import type { Draft } from '../draft'
 
 type Phase = 'disconnected' | 'connecting' | 'ready' | 'thinking'
 type Entry = { speaker: 'You' | 'VaaniFlow' | 'Order'; text: string }
@@ -13,6 +18,10 @@ export default function Rep() {
   const [draft, setDraft] = useState('')
   const [entries, setEntries] = useState<Entry[]>([])
   const [error, setError] = useState('')
+  const [sessionId, setSessionId] = useState('')
+  const [view, setView] = useState<Draft | null>(null)
+  const [approval, setApproval] = useState<Approval | null>(null)
+  const [claim, setClaim] = useState('')
 
   useEffect(() => () => {
     const ws = connection.current
@@ -23,11 +32,10 @@ export default function Rep() {
   function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (connection.current || !token.trim()) return
+    const id = crypto.randomUUID()
     const url = new URL('/ws/rep', window.location.href)
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-    url.search = new URLSearchParams({
-      session_id: crypto.randomUUID(), rep_id: REP, pack: PACK,
-    }).toString()
+    url.search = new URLSearchParams({ session_id: id, rep_id: REP, pack: PACK }).toString()
     let ws: WebSocket
     try {
       ws = new WebSocket(url, ['vaaniflow', `vaaniflow.${token.trim()}`])
@@ -39,6 +47,10 @@ export default function Rep() {
     setToken('')
     setEntries([])
     setError('')
+    setSessionId(id)
+    setView(null)
+    setApproval(null)
+    setClaim('')
     setPhase('connecting')
     ws.onopen = () => ws.send(JSON.stringify({ type: 'start', pack: PACK, rep_id: REP, device: 'browser' }))
     ws.onmessage = (event: MessageEvent<string>) => {
@@ -48,8 +60,14 @@ export default function Rep() {
         setPhase('ready')
       } else if (message.type === 'state' && message.value === 'thinking') {
         setPhase('thinking')
+      } else if (message.type === 'draft.update') {
+        setView(parseDraft(message.draft))
+      } else if (message.type === 'approval.update') {
+        setApproval({ id: message.approval_id, status: message.status })
       } else if (message.type === 'error') {
-        setError(message.message)
+        // A false "order placed" claim stays on the draft card until the rep dismisses it.
+        if (message.code === 'FALSE_COMPLETION_CLAIM') setClaim(message.message)
+        else setError(message.message)
         setPhase(current => current === 'thinking' ? 'ready' : current)
       } else if ((message.type === 'transcript.user' || message.type === 'transcript.agent') && message.final) {
         const speaker = message.type === 'transcript.user' ? 'You' : 'VaaniFlow'
@@ -93,9 +111,23 @@ export default function Rep() {
     <section aria-labelledby="rep-title">
       <div className="page-heading">
         <h1 id="rep-title">Field sales</h1>
-        {phase !== 'disconnected' && <button className="rep-stop" onClick={disconnect}>End session</button>}
+        {phase !== 'disconnected' && (
+          <div className="rep-actions">
+            <Link to={`/trace?session=${sessionId}`} target="_blank" rel="noreferrer">Open trace</Link>
+            <button className="rep-stop" onClick={disconnect}>End session</button>
+          </div>
+        )}
       </div>
       <div className="panel rep-panel">
+        {view && (
+          <DraftCard draft={view} approval={approval} claim={claim} onDismissClaim={() => setClaim('')} />
+        )}
+        {!view && claim && (
+          <p className="claim-flag" role="alert">
+            <strong>Not confirmed.</strong> {claim}
+            <button type="button" onClick={() => setClaim('')}>Dismiss</button>
+          </p>
+        )}
         {entries.length > 0 && (
           <ol className="rep-conversation" aria-label="Conversation" aria-live="polite">
             {entries.map((entry, index) => (

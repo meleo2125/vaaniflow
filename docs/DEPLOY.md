@@ -105,7 +105,14 @@ Typed check without a commit: `read -rs DEMO_TOKEN; export DEMO_TOKEN`, then fro
 3. Vertex Live from inside Cloud Run: open a voice session on a phone over mobile data and check `session.ready` carries the Vertex model.
 4. Approval: golden-path order (₹12,900, C-001). **One real WhatsApp send to the owner, only with the owner's explicit OK for that run.**
 
-Known gaps: `/trace` and `/erp` read Firestore from the browser with emulator settings, so they do not work against Cloud Firestore until web Firestore config and rules are added (not part of this stage). Expiry timers are in-process; a restart loses a pending approval's timer.
+## 7. Web screens on Cloud Firestore (D-75)
+`/erp` and `/trace` read Firestore from the browser; the API tells the page which database via `GET $URL/api/web-config`. Three things are needed once, each only after the owner says yes to that command:
+1. **Rules.** The browser reads only the collections in `firestore.rules`. Deploy them: `firebase deploy --only firestore:rules --project=$P` (needs the Firebase CLI logged in). Until then Cloud Firestore keeps whatever rules it has (locked mode would show "Couldn't load" on `/erp`).
+2. **Web API key (only if the page cannot read without one).** Create a browser key restricted to Firestore, then `gcloud run services update $S --project=$P --region=$R --update-env-vars=FIREBASE_WEB_API_KEY=<key>`. The key is a public identifier, not a secret. Try without it first.
+3. **Owner token for the ERP buttons.** Same pattern as section 3, secret `vaaniflow-OWNER_TOKEN`, then `--update-secrets=OWNER_TOKEN=vaaniflow-OWNER_TOKEN:latest`. Without it the Approve/Reject buttons answer "owner approval is turned off"; the WhatsApp tap still works.
+Check: open `$URL/erp` (orders, customers and stock appear, "Live" chip) and `$URL/trace` after a session.
+
+Known gaps: expiry timers are in-process; a restart loses a pending approval's timer.
 
 ## Teardown (owner asks first)
 ```bash
