@@ -25,8 +25,13 @@ OPTION_LIMIT = 3
 type Unbound = Literal["unheard", "unit", "limit"]
 
 
-def _forms(text: str) -> tuple[str, ...]:
-    return tuple(phonetic(mass_unit(word)) for word in tokens(text))
+def _forms(text: str, pack: ActionPack) -> tuple[str, ...]:
+    """Comparable word forms: spoken numbers as digits, units unified, scripts transliterated."""
+    numbers = pack.lexicon["number_words"]
+    return tuple(
+        phonetic(str(numbers[word]) if isinstance(numbers.get(word), int) else word)
+        for word in map(mass_unit, tokens(text))
+    )
 
 
 def spoken_counts(text: str, pack: ActionPack) -> set[int]:
@@ -64,16 +69,19 @@ class Resolved:
     problem: Literal["not_found", "rejected"] | None = None
 
 
-def _find_turn(words: str, window: Sequence[SpeechEvidence]) -> SpeechEvidence | None:
-    target = _forms(words)
-    return next(
-        (
-            turn
-            for turn in reversed(window)
-            if turn.transcript and contains(_forms(turn.transcript), target)
-        ),
-        None,
-    )
+def _support(
+    words: str, window: Sequence[SpeechEvidence], current: SpeechEvidence, pack: ActionPack
+) -> SpeechEvidence | None:
+    """The turn where the rep said these words, or the words themselves when they are spread
+    across the window. Words nobody in the window said have no support."""
+    target = _forms(words, pack)
+    spoken = [(turn, _forms(turn.transcript, pack)) for turn in window if turn.transcript]
+    for turn, forms in reversed(spoken):
+        if contains(forms, target):
+            return turn
+    if target and set(target) <= {form for _, forms in spoken for form in forms}:
+        return replace(current, transcript=words)
+    return None
 
 
 def resolve_ref(
@@ -88,7 +96,7 @@ def resolve_ref(
     """Resolve a spoken name. An ID counts only with heard words that are in the window."""
     words = ref.heard if ref.id is not None else ref.query
     assert words is not None
-    turn = _find_turn(words, window)
+    turn = _support(words, window, current, pack)
     if ref.id is not None and turn is None:
         return Resolved(problem="rejected")
     candidates = [Candidate.from_catalog(row, f"{kind}_id") for row in rows]

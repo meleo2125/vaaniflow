@@ -165,6 +165,8 @@ class OrderEngine:
         self.catalog = catalog
         self.draft: Draft | None = None
         self.slate = Slate()
+        self.committed_slate: tuple[str, Slate] | None = None
+        self.replaces: str | None = None
         self.last_user_turn: tuple[datetime, str] | None = None
 
     @_traced
@@ -641,6 +643,7 @@ class OrderEngine:
             now=self.clock(),
             rep_confirmed=args.rep_confirmed,
             last_user_turn=self.last_user_turn,
+            replaces=self.replaces,
         )
         if data is None:
             if (
@@ -655,6 +658,10 @@ class OrderEngine:
                 )
             return _failure(code, *_CONFIRM_ERRORS[code])
         if code == "OK":
+            # The next order starts on a clean slate. An undo of this order restores it.
+            self.committed_slate = (data.order_id, self.slate)
+            self.slate = Slate()
+            self.replaces = None
             self._order_changed("confirm_order", data.order_id, data.status, start)
         message = "The order is confirmed."
         if code == "IDEMPOTENT_REPLAY":
@@ -693,6 +700,9 @@ class OrderEngine:
                 "INTERNAL_ERROR": "The reversal could not be verified.",
             }
             return _failure(code, messages[code])
+        if self.committed_slate and self.committed_slate[0] == data.order_id:
+            self.slate = self.committed_slate[1]
+            self.replaces = data.order_id
         self._order_changed("undo_order", data.order_id, data.status, start)
         return ToolSuccess[UndoOrderData](
             ok=True, code="OK", message="The order was undone.", data=data

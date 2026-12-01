@@ -15,8 +15,8 @@ from firebase_admin.firestore import Client
 from google.genai import types
 
 from app.agent.evidence import is_affirmative
-from app.agent.live import LiveSession, open_live, receive_typed_turn
-from app.agent.prompt import build_prompt
+from app.agent.live import LiveSession, open_live, order_tool, receive_typed_turn
+from app.agent.prompt import build_prompt, catalog_block
 from app.agent.tools import dispatch_batch, turn_evidence
 from app.agent.voice import VoiceSession, voice_lexicon
 from app.connectors.firestore import FirestoreConnector
@@ -147,7 +147,24 @@ class TypedSession:
                     tool_count += 1
                     data = result["data"]
                     assert isinstance(data, dict)
-                    if call.name == "edit_draft_line" and result["ok"]:
+                    if call.name == "update_order":
+                        if not result["ok"]:
+                            authoritative = authoritative or str(result["message"])
+                        elif data.get("speak"):
+                            readback = (data["draft_id"], data["version"], str(data["speak"]))
+                        elif data.get("blocked"):
+                            authoritative = "This draft is blocked. " + " ".join(
+                                issue["message"]
+                                for issue in data["issues"]
+                                if issue["tier"] == "T3"
+                            )
+                        elif data.get("low_confidence_slots"):
+                            authoritative = self._clarification(data["low_confidence_slots"])
+                        elif data.get("requires_approval"):
+                            authoritative = (
+                                "This draft needs owner approval. No order has been placed."
+                            )
+                    elif call.name == "edit_draft_line" and result["ok"]:
                         draft_edited = True
                     elif call.name == "readback":
                         if result["ok"]:
@@ -290,16 +307,6 @@ async def rep_socket(ws: WebSocket) -> None:
         client = Client(project=project)
         erp = FirestoreConnector(project, client=client)
         traces = TraceWriter()
-        engine = OrderEngine(
-            erp,
-            pack,
-            session_id=session_id,
-            draft_id=f"DR-{uuid4().hex}",
-            route=ROUTE,
-            firestore=client,
-            rep_id=REP,
-            emit_trace=traces.emit,
-        )
         customers, skus = await asyncio.gather(
             asyncio.to_thread(erp.list_customers),
             asyncio.to_thread(erp.list_skus),
@@ -312,11 +319,26 @@ async def rep_socket(ws: WebSocket) -> None:
             )
             await ws.close(code=1011)
             return
+        engine = OrderEngine(
+            erp,
+            pack,
+            session_id=session_id,
+            draft_id=f"DR-{uuid4().hex}",
+            route=ROUTE,
+            firestore=client,
+            rep_id=REP,
+            emit_trace=traces.emit,
+            catalog=(customers, skus),
+        )
         local_customers = [row for row in customers if row.get("route") == ROUTE]
         route_customers = ", ".join(str(row["name"]) for row in local_customers)
         voice = start.get("device") == "voice-preview"
         prompt = build_prompt(
-            pack, datetime.now(ZoneInfo("Asia/Kolkata")), route_customers, voice=voice
+            pack,
+            datetime.now(ZoneInfo("Asia/Kolkata")),
+            route_customers,
+            voice=voice,
+            catalog=catalog_block(local_customers, skus) if order_tool() == "slate" else None,
         )
         connection = (
             open_live(model, pack, prompt, voice=True) if voice else open_live(model, pack, prompt)

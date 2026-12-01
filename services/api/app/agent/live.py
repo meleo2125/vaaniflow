@@ -1,6 +1,7 @@
 """Raw Gemini Live adapter for typed and voice sessions."""
 
 import asyncio
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Protocol
@@ -10,7 +11,7 @@ from google.genai import types
 
 from app.packs import ActionPack
 
-IMPLEMENTED_TOOLS = frozenset(
+LEGACY_TOOLS = frozenset(
     {
         "find_customer",
         "find_sku",
@@ -22,6 +23,16 @@ IMPLEMENTED_TOOLS = frozenset(
         "undo_order",
     }
 )
+SLATE_TOOLS = frozenset({"update_order", "confirm_order", "undo_order"})
+
+
+def order_tool() -> str:
+    """`slate` (default) sends small patches; `legacy` restores find/upsert/validate/readback."""
+    return "legacy" if os.getenv("ORDER_TOOL") == "legacy" else "slate"
+
+
+def model_tools() -> frozenset[str]:
+    return LEGACY_TOOLS if order_tool() == "legacy" else SLATE_TOOLS
 
 
 class LiveSession(Protocol):
@@ -88,7 +99,7 @@ def live_config(
             parameters_json_schema=declaration.parameters,
         )
         for name, declaration in pack.tools.items()
-        if name in IMPLEMENTED_TOOLS
+        if name in model_tools()
     ]
     return types.LiveConnectConfig(
         response_modalities=[types.Modality.AUDIO],
