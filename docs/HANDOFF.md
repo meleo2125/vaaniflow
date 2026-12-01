@@ -47,6 +47,24 @@ Not done / unverified
 
 Next: stage 2 (slate + `update_order`, typed first). See `docs/REVIEW_VOICE.md` sections 4-5 and `docs/voice_cases/`.
 
+### Stage 2: done in code (1 Dec 2026), awaiting owner review
+
+What is done (branch `wp-3-1-voice-gateway`, emulator run: 225 passed, 0 skipped; ruff clean)
+- `app/engine/slate.py` + `OrderEngine.update_order`: per-session slate, small patches, engine-side quantity/ID evidence (D-69), `data.next` fixed templates, auto validate and read-back, `speak` only when T1 and clean. Catalog snapshot taken at session start (`OrderEngine(catalog=...)`), lookups in `update_order` do not hit Firestore.
+- Model-facing tools: `update_order`, `confirm_order`, `undo_order`; catalog block (IDs, aliases, units) in the prompt; `docs/AGENT_PROMPT.md` has the slate variant; `ORDER_TOOL=legacy` for rollback.
+- Typed and voice gateways use `update_order`. Removed from voice: pending product/quantity state, `NUMBER_WORDS`, `normalize_voice_numbers`, quantity/product re-ask phrases. `pack.yaml` has `number_words`, `number_ambiguous`.
+- `SKU-ATTA-20` seeded (D-67), SEED_DATA.md and tests updated.
+- Edit after confirm: `undo` restores the slate, rep re-enters, new order carries `replaces`, old one `replaced_by` (written in the commit transaction, same session and undone only).
+- Tests: `test_slate.py` (engine), `test_slate_gateway.py` (VC-001 t1-t5 and VC-002 through the typed gateway on the emulator), voice VC-001/VC-002 in `test_voice_gateway.py`, one regression test per bug found. Engine-reviewer run; its four findings fixed.
+
+Not done / unverified
+- Nothing ran against live Gemini (typed or voice) or a real microphone. The model's use of `update_order` (one call per turn, `heard` words, no resent items) is unmeasured; first live typed check is the next thing to do.
+- `evidence.py` still holds `typed_quantities` for legacy mode only; delete it with `ORDER_TOOL=legacy` once live runs are good.
+- Owner approval is still not requested (stage 3): T2 orders stop at `requires_approval`.
+- Replacing a confirmed order is undo + re-enter, not one linked transaction (D-66).
+
+Next: stage 3 (wire `request_approval`, WhatsApp approve for T2, golden path Rs 12,900). Needs a real Gemini key in the owner's `.env` for any live check.
+
 ## Resume commands
 ```
 cd /home/mukesh/projects/vaaniflow
