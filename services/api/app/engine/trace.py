@@ -1,10 +1,14 @@
 """Persist engine events for the session timeline."""
 
+import logging
 import os
+from collections.abc import Callable
 from functools import cache
 from typing import Literal
 
 from firebase_admin.firestore import SERVER_TIMESTAMP, Client
+
+logger = logging.getLogger(__name__)
 
 type TraceKind = Literal[
     "heard",
@@ -56,3 +60,21 @@ def emit(
         }
     )
     return event.id
+
+
+type TraceSink = Callable[
+    [str, TraceKind, TraceActor, str, TraceStatus, int, dict[str, object]], str
+]
+
+
+def best_effort(sink: TraceSink) -> TraceSink:
+    """Log a failed trace write by type and drop it: it must never fail a tool or a commit."""
+
+    def write(*event: object) -> str:
+        try:
+            return sink(*event)  # type: ignore[arg-type]
+        except Exception as error:
+            logger.warning("Trace write dropped (%s)", type(error).__name__)
+            return ""
+
+    return write  # type: ignore[return-value]
