@@ -17,7 +17,7 @@ from google.genai import types
 from app.agent.evidence import is_affirmative
 from app.agent.live import LiveSession, open_live, receive_typed_turn
 from app.agent.prompt import build_prompt
-from app.agent.tools import dispatch, turn_evidence
+from app.agent.tools import dispatch_batch, turn_evidence
 from app.connectors.firestore import FirestoreConnector
 from app.engine.drafts import OrderEngine
 from app.engine.trace import TraceWriter
@@ -140,9 +140,10 @@ class TypedSession:
         async for message in receive_typed_turn(self.live):
             if message.tool_call:
                 responses = []
-                for call in message.tool_call.function_calls or []:
+                calls = message.tool_call.function_calls or []
+                batch = await dispatch_batch(self.engine, calls, evidence)
+                for call, result in zip(calls, batch, strict=True):
                     tool_count += 1
-                    result = await asyncio.to_thread(dispatch, self.engine, call, evidence)
                     data = result["data"]
                     assert isinstance(data, dict)
                     if call.name == "edit_draft_line" and result["ok"]:
