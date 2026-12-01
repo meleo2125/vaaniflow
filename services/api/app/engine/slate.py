@@ -147,11 +147,14 @@ def resolve_ref(
     window: Sequence[SpeechEvidence],
     current: SpeechEvidence,
 ) -> Resolved:
-    """Resolve a spoken name. An ID counts only with heard words that are in the window."""
-    words = ref.heard if ref.id is not None else ref.query
-    assert words is not None
+    """Resolve a spoken name. An ID counts only with heard words that are in the window; an ID
+    sent without them is ignored and the query is resolved instead."""
+    proven = ref.id is not None and ref.heard is not None
+    words = ref.heard if proven else ref.query
+    if words is None:
+        return Resolved(problem="rejected")
     turn = _support(words, window, current, pack)
-    if ref.id is not None and turn is None:
+    if proven and turn is None:
         return Resolved(problem="rejected")
     candidates = [Candidate.from_catalog(row, f"{kind}_id") for row in rows]
     resolution = resolve_entity(pack, kind, pack_size_digits(words, pack), candidates, context)
@@ -159,7 +162,7 @@ def resolve_ref(
         return Resolved(problem="not_found")
     top = resolution.ranked[0].candidate
     if resolution.decision == "proceed":
-        if ref.id is not None and top.id != ref.id:
+        if proven and top.id != ref.id:
             return Resolved(problem="rejected")
         return Resolved(entity_id=top.id, turn=turn or current)
     options = tuple(row.candidate.id for row in resolution.ranked[:OPTION_LIMIT])
@@ -273,8 +276,14 @@ class SlateMerge:
                 slate.turns,
                 self.evidence,
             )
-            if resolved.problem == "rejected":
-                return
+            held = [
+                ln
+                for ln in slate.lines
+                if ln.sku_id in resolved.options and ln.key not in self.fresh
+            ]
+            if resolved.entity_id is None and target is None and len(held) == 1:
+                # "atta 25 bag" with one atta line in the draft edits that line.
+                resolved = replace(resolved, entity_id=held[0].sku_id, options=())
             same = next(
                 (
                     ln
@@ -308,13 +317,14 @@ class SlateMerge:
             if target is not None:
                 slate.lines = [ln for ln in slate.lines if ln.key != target.key]
             return
+        existing = target is not None
         if target is None:
             slate.counter += 1
             target = Line(key=f"L{slate.counter}")
             self.fresh.add(target.key)
             slate.lines.append(target)
         line = target
-        if resolved is not None:
+        if resolved is not None and not (resolved.problem == "rejected" and existing):
             if resolved.entity_id is not None:
                 line = replace(line, sku_id=resolved.entity_id, options=(), sku_turn=resolved.turn)
             else:

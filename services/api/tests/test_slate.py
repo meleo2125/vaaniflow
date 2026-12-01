@@ -451,3 +451,83 @@ def test_a_quantity_only_item_cannot_overwrite_a_line_made_in_the_same_patch(rep
     )
     assert [(ln.qty, ln.status) for ln in result.data.lines] == [(8, "not_found")]
     assert result.data.speak is None
+
+
+# What the live model really sent (traced): ids without heard words, and "atta" for a correction.
+def test_an_unproven_id_next_to_a_query_resolves_by_the_query(rep: Rep) -> None:
+    result = rep.says(
+        "Sharma ji ke yahan 8 bag das kilo atta",
+        {
+            "customer": {"query": "Sharma ji", "id": "C-001"},
+            "items": [
+                {"sku": {"query": "10 kilo atta", "id": "SKU-ATTA-10"}, "qty": 8, "unit": "bag"}
+            ],
+        },
+    )
+    assert result.ok and result.data.customer.customer_id == "C-001"
+    assert [(ln.sku_id, ln.qty) for ln in result.data.lines] == [(ATTA, 8)]
+
+
+def test_an_item_with_a_wrong_id_stays_visible_instead_of_vanishing(rep: Rep) -> None:
+    result = rep.says(
+        "Sharma ji ke yahan 3 bag das kilo atta",
+        {
+            "customer": {"query": "Sharma ji"},
+            "items": [
+                {
+                    "sku": {"id": "SKU-OIL-1", "heard": "das kilo atta"},
+                    "qty": 3,
+                    "unit": "bag",
+                }
+            ],
+        },
+    )
+    assert [ln.status for ln in result.data.lines] == ["not_found"]
+    assert result.data.speak is None
+
+
+def test_a_wrong_id_does_not_wipe_a_line_it_names(rep: Rep) -> None:
+    rep.says(
+        "Sharma ji ke yahan 3 bag das kilo atta",
+        {"customer": {"query": "Sharma ji"}, "items": [item("10 kilo atta", 3, unit="bag")]},
+    )
+    result = rep.says(
+        "nahi, 4 bag das kilo atta",
+        {
+            "items": [
+                {
+                    "line": "L1",
+                    "sku": {"id": "SKU-OIL-1", "heard": "das kilo atta"},
+                    "qty": 4,
+                    "unit": "bag",
+                }
+            ]
+        },
+    )
+    assert [(ln.sku_id, ln.qty) for ln in result.data.lines] == [(ATTA, 4)]
+
+
+def test_atta_with_a_quantity_corrects_the_one_atta_line_in_the_draft(rep: Rep) -> None:
+    rep.says(
+        "Sharma ji ke yahan 8 bag das kilo atta aur 10 case Parle-G",
+        {
+            "customer": {"query": "Sharma ji"},
+            "items": [item("10 kilo atta", 8, unit="bag"), item("Parle-G", 10, unit="case")],
+        },
+    )
+    result = rep.says("Nahi, atta 25 bag", {"items": [item("atta", 25, unit="bag")]})
+    assert [(ln.sku_id, ln.qty) for ln in result.data.lines] == [(ATTA, 25), (PARLE, 10)]
+    assert result.data.total == 12900
+
+
+def test_atta_stays_ambiguous_when_the_draft_has_two_atta_lines(rep: Rep) -> None:
+    rep.says(
+        "Sharma ji ke yahan 8 bag das kilo atta aur 2 bag bees kilo atta",
+        {
+            "customer": {"query": "Sharma ji"},
+            "items": [item("10 kilo atta", 8, unit="bag"), item("20 kilo atta", 2, unit="bag")],
+        },
+    )
+    result = rep.says("Nahi, atta 25 bag", {"items": [item("atta", 25, unit="bag")]})
+    assert sorted(ln.status for ln in result.data.lines) == ["ambiguous", "ok", "ok"]
+    assert result.data.speak is None
