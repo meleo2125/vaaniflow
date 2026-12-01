@@ -149,10 +149,31 @@ def typed_quantities(
 
 
 _CONSENT = {"haan", "han", "haa", "ha", "yes", "ok", "okay", "theek", "हाँ", "हां", "ஆம்"}
-_REFUSAL = {"nahi", "nahin", "nhi", "no", "mat", "नहीं", "मत", "இல்லை"}
+# Words that may surround a yes without changing it: "haan, maang lo", "ha ji bhej do".
+_FILLER = {
+    "maang",
+    "mang",
+    "lo",
+    "kar",
+    "karo",
+    "do",
+    "bhej",
+    "bhejo",
+    "ji",
+    "sir",
+    "please",
+    "de",
+    "dijiye",
+    "approval",
+    "मांग",
+    "लो",
+    "कर",
+    "दो",
+    "जी",
+}
 
 
 def is_consent(text: str) -> bool:
-    """A direct yes, even with a few more words ("haan, maang lo"), and no refusal or question."""
-    words = set(tokens(text))
-    return "?" not in text and bool(words & _CONSENT) and not words & _REFUSAL
+    """The whole reply is a yes, optionally with a few filler words. Anything else is not."""
+    words = tokens(text)
+    return "?" not in text and bool(set(words) & _CONSENT) and set(words) <= _CONSENT | _FILLER

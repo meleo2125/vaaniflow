@@ -18,6 +18,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.engine.catalog import Customer, Sku
 from app.engine.policy import OrderPolicy, highest_tier
+from app.engine.trace import TraceSink, best_effort, emit
 from app.tool_models import ApprovalReason, ValidationIssue
 
 if TYPE_CHECKING:
@@ -48,6 +49,24 @@ def owner_approval_reason(reason: ApprovalReason, issues: Iterable[ValidationIss
     if reason == "QTY_ANOMALY" and reason not in codes:
         return "possible duplicate"
     return f"{label} and a possible duplicate"
+
+
+# Tests replace this to capture trace events; None means the Firestore trace writer.
+trace_sink: TraceSink | None = None
+
+
+def _trace(session_id: object, approval_id: str, status: str, via: str) -> None:
+    if isinstance(session_id, str):
+        sink = best_effort(trace_sink or emit)
+        sink(
+            session_id,
+            "human_gate",
+            "human",
+            "approval_resolved",
+            "gate" if status == "approved" else "warn",
+            0,
+            {"approval_id": approval_id, "status": status, "via": via},
+        )
 
 
 # --- listeners: a session hears about its own approvals -------------------------------------
@@ -251,12 +270,15 @@ def resolve_approval(
     """Apply the owner's decision once. Returns OK, ALREADY_RESOLVED, EXPIRED or NOT_FOUND."""
     client = client or _shared_client()
     now = now or datetime.now(UTC)
-    code, status = _resolve(client.transaction(), client, approval_id, decision, via, now)
+    code, status, session_id = _resolve(
+        client.transaction(), client, approval_id, decision, via, now
+    )
     logger.info(
         "wa_approval %s",
         {"approval_id": approval_id, "decision": decision, "via": via, "code": code},
     )
     if code in ("OK", "EXPIRED"):
+        _trace(session_id, approval_id, status, via)
         _notify({"approval_id": approval_id, "status": status, "via": via})
     return code
 
@@ -267,15 +289,22 @@ def expire_approval(
     """Reject a pending approval that passed its timeout and release its reservation."""
     client = client or _shared_client()
     now = now or datetime.now(UTC)
-    code, status = _resolve(client.transaction(), client, approval_id, "reject", "timeout", now)
+    code, _, session_id = _resolve(
+        client.transaction(), client, approval_id, "reject", "timeout", now
+    )
     if code == "OK":
+        _trace(session_id, approval_id, "expired", "timeout")
         _notify({"approval_id": approval_id, "status": "expired", "via": "timeout"})
     return code
 
 
 def cancel_approval(client: Client, approval_id: str, *, now: datetime) -> str:
     """Withdraw an approval because its draft changed. Releases the reservation."""
-    code, _ = _resolve(client.transaction(), client, approval_id, "reject", "superseded", now)
+    code, _, session_id = _resolve(
+        client.transaction(), client, approval_id, "reject", "superseded", now
+    )
+    if code == "OK":
+        _trace(session_id, approval_id, "withdrawn", "superseded")
     return code
 
 
@@ -287,14 +316,15 @@ def _resolve(
     decision: Decision,
     via: str,
     now: datetime,
-) -> tuple[str, str]:
+) -> tuple[str, str, object]:
     approval_ref = client.collection("approvals").document(approval_id)
     approval = approval_ref.get(transaction=transaction).to_dict()
     if approval is None:
-        return "NOT_FOUND", "missing"
-    withdrawable = via == "superseded" and approval["status"] == "approved"
+        return "NOT_FOUND", "missing", None
+    session_id = approval.get("session_id")
+    withdrawable = via in ("superseded", "timeout") and approval["status"] == "approved"
     if approval["status"] != "pending" and not withdrawable:
-        return "ALREADY_RESOLVED", approval["status"]
+        return "ALREADY_RESOLVED", approval["status"], session_id
     order_ref = client.collection("orders").document(approval["order_id"])
     due = now - approval["created_at"] > TIMEOUT
     approve = decision == "approve" and not due
@@ -302,9 +332,10 @@ def _resolve(
         transaction.update(
             approval_ref, {"status": "approved", "resolved_at": now, "resolved_via": via}
         )
-        return "OK", "approved"
+        return "OK", "approved", session_id
 
     order = order_ref.get(transaction=transaction).to_dict() or {}
+    holding = order.get("status") == "pending_approval"
     sku_refs = {
         line["sku_id"]: client.collection("skus").document(line["sku_id"])
         for line in order.get("lines", [])
@@ -314,6 +345,17 @@ def _resolve(
         approval_ref,
         {"status": "rejected", "resolved_at": now, "resolved_via": "timeout" if due else via},
     )
+    if not holding:
+        # The order already left pending_approval: only the approval record changes.
+        return (
+            ("EXPIRED", "expired", session_id)
+            if due and decision == "approve"
+            else (
+                "OK",
+                "rejected",
+                session_id,
+            )
+        )
     transaction.update(order_ref, {"status": "rejected"})
     for line in order.get("lines", []):
         row = skus[line["sku_id"]]
@@ -331,4 +373,6 @@ def _resolve(
                 "created_at": now,
             },
         )
-    return ("EXPIRED", "expired") if due and decision == "approve" else ("OK", "rejected")
+    if due and decision == "approve":
+        return "EXPIRED", "expired", session_id
+    return "OK", "rejected", session_id

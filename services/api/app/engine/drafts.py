@@ -174,7 +174,8 @@ class OrderEngine:
         self.catalog = catalog
         self.notify_owner = notify_owner
         self.on_approval = on_approval
-        self.approval_offer: tuple[str, int] | None = None
+        self.approval_offer: tuple[str, int, int] | None = None
+        self.user_turns = 0
         self.draft: Draft | None = None
         self.slate = Slate()
         self.committed_slate: tuple[str, Slate] | None = None
@@ -392,6 +393,8 @@ class OrderEngine:
         )
         if self.draft is not draft:
             return _failure("INVALID_STATE", "The draft changed during validation. Validate again.")
+        if evaluated is None or evaluated[0].version != draft.version:
+            self._supersede_approval(draft)
         if evaluated is None:
             self.draft = draft.edited()
             return _failure("NOT_FOUND", "The draft customer or a product could not be found.")
@@ -411,6 +414,7 @@ class OrderEngine:
 
     def record_user_turn(self, final_transcript: str) -> None:
         """Record a final input turn from the trusted session, outside model tool calls."""
+        self.user_turns += 1
         self.last_user_turn = (self.clock(), final_transcript.strip())
 
     @_traced
@@ -477,14 +481,22 @@ class OrderEngine:
             return _failure("INVALID_STATE", "This draft does not need owner approval.")
         if self.firestore is None or self.rep_id is None:
             return _failure("INTERNAL_ERROR", "Order storage is unavailable.")
-        if self.approval_offer != (draft.id, draft.version) or not is_consent(
-            evidence.transcript or ""
+        offer = self.approval_offer
+        # A repeat of a request already made for this version needs no new yes (idempotent).
+        # Otherwise the yes must be the very next turn after the question.
+        if draft.approval_id is None and (
+            offer is None
+            or offer[:2] != (draft.id, draft.version)
+            or self.user_turns != offer[2] + 1
+            or not is_consent(evidence.transcript or "")
         ):
             return _failure(
                 "NO_USER_CONFIRMATION",
                 "The rep has not agreed to ask the owner.",
-                "Explain the reason, ask 'Owner se approval maangu?' and wait for a direct yes.",
+                "Call update_order with no changes, ask 'Owner se approval maangu?' "
+                "and wait for the rep's direct yes.",
             )
+        self.approval_offer = None
         code, approval_id, order_id = approvals.request_approval(
             self.firestore,
             draft,
@@ -569,16 +581,19 @@ class OrderEngine:
         approvals.record_delivery(self.firestore, approval_id, wa_message_id)
         return "whatsapp" if wa_message_id else "erp"
 
-    def _supersede_approval(self) -> None:
+    def _supersede_approval(self, draft: Draft | None = None) -> None:
         """A new draft version needs its own approval; withdraw the old one and its reservation."""
-        old = self.draft.approval_id if self.draft else None
+        draft = draft or self.draft
+        old = draft.approval_id if draft else None
         if old and self.firestore is not None:
-            approvals.cancel_approval(self.firestore, old, now=self.clock())
             approvals.unlisten(old)
+            code = approvals.cancel_approval(self.firestore, old, now=self.clock())
+            if code not in ("OK", "ALREADY_RESOLVED"):
+                logger.warning("Approval %s could not be withdrawn (%s)", old, code)
 
     def close(self) -> None:
-        if self.draft and self.draft.approval_id:
-            approvals.unlisten(self.draft.approval_id)
+        """End of session: an unfinished approval must not keep stock reserved."""
+        self._supersede_approval()
 
     def _readback_text(self, draft: Draft) -> str | None:
         customer = self.erp.get_customer(draft.customer_id)
@@ -769,7 +784,7 @@ class OrderEngine:
             and not validation.low_confidence_slots
             and draft.approval_id is None
         ):
-            self.approval_offer = (draft.id, draft.version)
+            self.approval_offer = (draft.id, draft.version, self.user_turns)
         speak = None
         if (
             (not unchanged or reheard)

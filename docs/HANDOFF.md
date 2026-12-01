@@ -65,6 +65,24 @@ Not done / unverified
 
 Next: stage 3 (wire `request_approval`, WhatsApp approve for T2, golden path Rs 12,900). Needs a real Gemini key in the owner's `.env` for any live check.
 
+### Stage 3: done in code (1 Dec 2026), awaiting owner review
+
+What is done (branch `wp-3-1-voice-gateway`; emulator run: 263 passed, 0 skipped; ruff clean; engine-reviewer findings fixed with tests)
+- `request_approval` (D-70): engine transaction creates the approval and the `pending_approval` order and reserves stock; WhatsApp interactive message to the owner through the existing SP2 connector (`whatsapp.send_approval_buttons`, owner number from `OWNER_WHATSAPP`); only if the rep's very next turn after the engine's offer is a whole-reply yes (`is_consent`); an unfinished approval is withdrawn (reservation released) when the session closes, the draft changes or 15 minutes pass. Resolutions emit a `human_gate` trace event.
+- `approvals.resolve_approval` (the webhook already calls it) now writes: approve, reject, expire (15 min), supersede (draft edited). Single resolution per approval; late taps count as expired.
+- Confirm of an approved order is the existing `confirm_order` path: needs a fresh read-back and a new yes; the commit transaction re-reads the approval (same draft id and version, approved).
+- Typed gateway: server asks "Owner se approval maangu?", reports the owner's answer and the read-back itself; voice gateway injects a SYSTEM EVENT ("Say exactly ...") turn.
+- Tests: `test_approvals.py` (U-31..U-38, U-40 and edge cases on the emulator), `test_approval_gateway.py` (golden path Rs 12,900 through the typed gateway: ask, owner Approve, read-back, yes, A-1042 confirmed, stock 175/70, outstanding 46,500), voice injection tests. WhatsApp is mocked everywhere; nothing was sent.
+
+Not done / unverified
+- No real WhatsApp send, real tap or live Gemini run. First live check needs the owner's emulator, uvicorn, cloudflared and an approval from the owner to send one WhatsApp message to the verified number.
+- Voice injection is covered by mocked tests only; whether Gemini speaks the "Say exactly" line verbatim is unmeasured.
+- `/erp` Approve/Reject buttons do not exist yet (an approval with `sent_via: erp` can only be resolved by calling `resolve_approval`).
+- The timer and the webhook share one process; a restart loses timers (pending approvals stay pending until tapped).
+- Contract PR still to open: `approvals.session_id/draft_id/draft_version` and `resolved_via` values `timeout`, `superseded`.
+
+Next: stage 4 (Cloud Run, needs cloud commands approved one by one).
+
 ## Resume commands
 ```
 cd /home/mukesh/projects/vaaniflow
