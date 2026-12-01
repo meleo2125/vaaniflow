@@ -477,3 +477,65 @@ async def test_audible_start_is_measured_on_the_client_clock_only():
     assert event[1:5] == ("speak", "system", "audible_start", "ok")
     assert event[5] == 1200
     assert event[6] == {"output_latency_ms": 24}
+
+
+def approval_voice_session():
+    from app.agent.approval_bridge import ApprovalBridge
+    from app.engine.drafts import Draft
+
+    session = real_voice_session()
+    bridge = Mock(spec=ApprovalBridge)
+    session.bridge = bridge
+    session.engine.draft = Draft(
+        id="draft",
+        version=2,
+        customer_id="C-001",
+        lines=[],
+        customer_evidence=None,
+        sku_evidence={},
+        qty_evidence={},
+        approval_id="AP-0007",
+    )
+    return session, bridge
+
+
+@pytest.mark.asyncio
+async def test_approved_event_speaks_the_read_back_in_an_injected_turn():
+    session, _ = approval_voice_session()
+    session.engine.readback = Mock(
+        return_value=SimpleNamespace(
+            ok=True, data=SimpleNamespace(draft_id="draft", version=2, speak="Total Rs 12,900.")
+        )
+    )
+    await session._approval_event({"approval_id": "AP-0007", "status": "approved"})
+    sent = session.live.send_client_content.await_args.kwargs
+    text = sent["turns"].parts[0].text
+    assert text.startswith("SYSTEM EVENT: approval AP-0007 approved by owner.")
+    assert 'Say exactly: "Approval aa gaya. Total Rs 12,900. Confirm karun?"' in text
+    assert sent["turn_complete"] is True
+    assert session.turn.readback == ("draft", 2, "Total Rs 12,900.")
+    assert session.turn.evidence is not None and not session.turn.confirmed
+
+
+@pytest.mark.asyncio
+async def test_rejected_event_tells_the_rep_and_arms_no_read_back():
+    session, _ = approval_voice_session()
+    await session._approval_event({"approval_id": "AP-0007", "status": "rejected"})
+    text = session.live.send_client_content.await_args.kwargs["turns"].parts[0].text
+    assert "rejected by owner" in text and "not placed" in text
+    assert session.turn.readback is None
+
+
+@pytest.mark.asyncio
+async def test_events_for_another_approval_are_ignored():
+    session, _ = approval_voice_session()
+    await session._approval_event({"approval_id": "AP-0099", "status": "approved"})
+    session.live.send_client_content.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_successful_request_starts_the_expiry_timer():
+    session, bridge = approval_voice_session()
+    call = types.FunctionCall(id="1", name="request_approval", args={})
+    await session._after(call, {"ok": True, "code": "OK", "data": {"approval_id": "AP-0007"}})
+    bridge.watch.assert_called_once_with("AP-0007")

@@ -414,7 +414,7 @@ async def rep_socket(ws: WebSocket) -> None:
             )
             if voice:
                 lexicon = voice_lexicon(engine, customers, skus)
-                await VoiceSession(ws, engine, live, lexicon).run()
+                await VoiceSession(ws, engine, live, lexicon, bridge).run()
             else:
                 await TypedSession(ws, engine, live, bridge).run()
         await ws.close()
