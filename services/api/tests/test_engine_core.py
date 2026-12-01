@@ -109,7 +109,12 @@ def u06(engine: OrderEngine) -> None:
     for query in ("aata", "atta", "आटा"):
         result = engine.find_sku(query)
         assert result.ok
-        assert [match.sku_id for match in result.data.matches[:2]] == [ATTA, "SKU-ATTA-5"]
+        assert result.data.matches[0].sku_id == ATTA
+        assert {match.sku_id for match in result.data.matches[:3]} == {
+            ATTA,
+            "SKU-ATTA-5",
+            "SKU-ATTA-20",
+        }
         assert result.data.needs_disambiguation
     sized = engine.find_sku("5 kilo atta")
     assert sized.ok and sized.data.matches[0].sku_id == "SKU-ATTA-5"

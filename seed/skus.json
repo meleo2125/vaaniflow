@@ -31,6 +31,20 @@
     "substitute_sku_id": null
   },
   {
+    "sku_id": "SKU-ATTA-20",
+    "name": "Atta 20 kg bag",
+    "unit": "bag",
+    "price": 820,
+    "stock": 100,
+    "reserved": 0,
+    "aliases": [
+      "bada atta",
+      "20 kilo atta"
+    ],
+    "status": "active",
+    "substitute_sku_id": null
+  },
+  {
     "sku_id": "SKU-PARLEG-12",
     "name": "Parle-G biscuits (12 packs)",
     "unit": "case",

@@ -17,7 +17,7 @@ def test_seed_documents_match_demo_baseline() -> None:
     now = datetime(2026, 11, 28, tzinfo=UTC)
     documents = seed.load_seed_documents(now)
     assert len(documents["customers"]) == 8
-    assert len(documents["skus"]) == 11
+    assert len(documents["skus"]) == 12
     assert documents["customers"]["C-001"]["credit_limit"] == 40_000
     assert documents["customers"]["C-001"]["outstanding"] == 33_600
     assert documents["skus"]["SKU-ATTA-10"]["stock"] == 200
@@ -76,4 +76,4 @@ def test_seed_emulator_reads_back_credit(monkeypatch: pytest.MonkeyPatch) -> Non
     assert delivery is not None
     assert delivery["cod_expected"] == 5_000
     assert len(connector.list_customers()) == 8
-    assert len(connector.list_skus()) == 11
+    assert len(connector.list_skus()) == 12
