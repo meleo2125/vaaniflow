@@ -13,18 +13,20 @@ from typing import Concatenate
 from firebase_admin.firestore import Client
 from pydantic import ValidationError
 
-from app.connectors.firestore import ErpConnector
+from app.connectors.firestore import ErpConnector, Record
 from app.engine.catalog import Customer, Sku
 from app.engine.commit import commit_order
 from app.engine.confidence import SpeechEvidence
 from app.engine.disambiguation import Candidate, ResolutionContext, resolve_entity
 from app.engine.matching import spoken_alias
 from app.engine.policy import OrderPolicy
+from app.engine.slate import Slate, SlateMerge
 from app.engine.trace import TraceSink, best_effort, emit
 from app.engine.undo import ALREADY_DISPATCHED, commit_undo
 from app.engine.validate import OrderValidationData, evaluate_draft
 from app.packs import ActionPack
 from app.tool_models import (
+    Ambiguity,
     ConfirmOrderData,
     ConfirmOrderInput,
     CustomerMatch,
@@ -36,11 +38,15 @@ from app.tool_models import (
     OrderLine,
     ReadbackData,
     SkuMatch,
+    SlateCustomer,
+    SlateLine,
     ToolFailure,
     ToolResult,
     ToolSuccess,
     UndoOrderData,
     UndoOrderInput,
+    UpdateOrderData,
+    UpdateOrderInput,
     UpsertDraftInput,
 )
 
@@ -143,6 +149,7 @@ class OrderEngine:
         firestore: Client | None = None,
         rep_id: str | None = None,
         on_order_change: Callable[[str, str], None] | None = None,
+        catalog: tuple[list[Record], list[Record]] | None = None,
     ) -> None:
         self.erp = erp
         self.pack = pack
@@ -155,7 +162,9 @@ class OrderEngine:
         self.rep_id = rep_id
         self.on_order_change = on_order_change
         self.policy = OrderPolicy(pack)
+        self.catalog = catalog
         self.draft: Draft | None = None
+        self.slate = Slate()
         self.last_user_turn: tuple[datetime, str] | None = None
 
     @_traced
@@ -400,11 +409,9 @@ class OrderEngine:
             )
         if draft.validation.requires_approval:
             return _failure("APPROVAL_PENDING", *_CONFIRM_ERRORS["APPROVAL_PENDING"])
-        customer = self.erp.get_customer(draft.customer_id)
-        if customer is None:
+        speak = self._readback_text(draft)
+        if speak is None:
             return _failure("NOT_FOUND", "The draft customer could not be found.")
-        name = Customer.model_validate(customer).name
-        items = ", ".join(f"{line.qty} {line.unit} {line.name}" for line in draft.lines)
         self.draft = replace(draft, readback_version=draft.version, readback_at=self.clock())
         return ToolSuccess[ReadbackData](
             ok=True,
@@ -413,9 +420,204 @@ class OrderEngine:
             data=ReadbackData(
                 draft_id=draft.id,
                 version=draft.version,
-                speak=f"{name}: {items}, total Rs {draft.total:,}.",
+                speak=speak,
                 next="Speak the read-back, ask 'Confirm karun?' and wait for the rep.",
             ),
+        )
+
+    def _readback_text(self, draft: Draft) -> str | None:
+        customer = self.erp.get_customer(draft.customer_id)
+        if customer is None:
+            return None
+        name = Customer.model_validate(customer).name
+        items = ", ".join(f"{line.qty} {line.unit} {line.name}" for line in draft.lines)
+        return f"{name}: {items}, total Rs {draft.total:,}."
+
+    def _catalog(self) -> tuple[list[Record], list[Record]]:
+        if self.catalog is not None:
+            return self.catalog
+        return self.erp.list_customers(), self.erp.list_skus()
+
+    @_traced
+    def update_order(
+        self,
+        proposal: dict[str, object],
+        *,
+        evidence: SpeechEvidence = NO_SPEECH,
+    ) -> ToolResult[UpdateOrderData]:
+        """Merge one small patch into the session slate, then check and read back when complete."""
+        try:
+            patch = UpdateOrderInput.model_validate(proposal)
+        except ValidationError:
+            return _failure(
+                "INVALID_STATE",
+                "Send the retailer and items as spoken. An ID needs the words heard with it.",
+            )
+        customers, skus = self._catalog()
+        today = self.clock().date()
+        SlateMerge(
+            self.slate,
+            self.pack,
+            customers,
+            skus,
+            ResolutionContext(route=self.route, day=today, route_day=today),
+            evidence,
+        ).apply(patch)
+        return ToolSuccess[UpdateOrderData](
+            ok=True,
+            code="OK",
+            message="Order updated.",
+            data=self._settle(customers, skus, evidence),
+        )
+
+    def _settle(
+        self, customers: list[Record], skus: list[Record], evidence: SpeechEvidence
+    ) -> UpdateOrderData:
+        slate = self.slate
+        sku_rows = {str(row["sku_id"]): Sku.model_validate(row) for row in skus}
+        names = {str(row["customer_id"]): str(row["name"]) for row in customers}
+        lines: list[SlateLine] = []
+        missing: list[str] = []
+        ambiguous: list[Ambiguity] = []
+        asks: list[str] = []
+        if slate.customer_id is None and slate.customer_options:
+            options = [names[option] for option in slate.customer_options]
+            ambiguous.append(Ambiguity(slot="customer", options=options))
+            asks.append(f"which retailer, {' or '.join(options)}")
+        elif slate.customer_id is None:
+            missing.append("customer")
+            asks.append("the retailer name")
+        if not slate.lines:
+            missing.append("items")
+            asks.append("which items and how many")
+        if slate.unplaced:
+            options = [
+                f"{line.key} {sku_rows[line.sku_id].name}"
+                for line in slate.lines
+                if line.sku_id is not None
+            ]
+            ambiguous.append(Ambiguity(slot="line", options=options))
+            asks.append(f"which item that quantity is for, {' or '.join(options)}")
+        for line in slate.lines:
+            sku = sku_rows.get(line.sku_id) if line.sku_id else None
+            status = line.status()
+            lines.append(
+                SlateLine(
+                    line=line.key,
+                    sku_id=line.sku_id,
+                    name=sku.name if sku else None,
+                    qty=line.qty,
+                    unit=sku.unit if sku else None,
+                    price=sku.price if sku else None,
+                    line_total=sku.price * line.qty if sku and line.qty is not None else None,
+                    status=status,
+                )
+            )
+            if status == "ambiguous":
+                options = [sku_rows[option].name for option in line.options]
+                ambiguous.append(Ambiguity(slot=line.key, options=options))
+                asks.append(f"which product, {' or '.join(options)}")
+            elif status == "not_found":
+                missing.append(f"{line.key}.sku")
+                asks.append("the product name again")
+            elif status == "missing_qty" and sku is not None:
+                missing.append(f"{line.key}.qty")
+                asks.append(f"the quantity of {sku.name}")
+            elif status == "unbound_qty" and sku is not None:
+                missing.append(f"{line.key}.qty")
+                if line.unbound == "unit":
+                    asks.append(f"the quantity of {sku.name} in {sku.unit}")
+                elif line.unbound == "limit":
+                    asks.append(f"a smaller quantity of {sku.name}")
+                else:
+                    asks.append(f"the quantity of {sku.name} again")
+        customer = (
+            SlateCustomer(customer_id=slate.customer_id, name=names[slate.customer_id])
+            if slate.customer_id
+            else None
+        )
+        total = sum(line.line_total or 0 for line in lines)
+        data = UpdateOrderData(
+            draft_id=self.draft_id,
+            version=self.draft.version if self.draft else 0,
+            state="collecting",
+            customer=customer,
+            lines=lines,
+            total=total,
+            missing=missing,
+            ambiguous=ambiguous,
+        )
+        if asks:
+            return data.model_copy(update={"next": f"Ask the rep only for {'; '.join(asks)}."})
+        return self._complete(data, sku_rows, evidence)
+
+    def _complete(
+        self, data: UpdateOrderData, sku_rows: dict[str, Sku], evidence: SpeechEvidence
+    ) -> UpdateOrderData:
+        slate = self.slate
+        assert slate.customer_id is not None
+        order_lines = []
+        sku_evidence: dict[str, SpeechEvidence] = {}
+        qty_evidence: dict[str, SpeechEvidence] = {}
+        for line in slate.lines:
+            assert line.sku_id is not None and line.qty is not None
+            order_lines.append(sku_rows[line.sku_id].order_line(line.sku_id, line.qty))
+            sku_evidence[line.sku_id] = line.sku_turn or evidence
+            heard = line.qty_turn or evidence
+            qty_evidence[line.sku_id] = replace(heard, quantities={line.sku_id: line.qty})
+        current = self.draft
+        unchanged = (
+            current is not None
+            and current.customer_id == slate.customer_id
+            and [(ln.sku_id, ln.qty) for ln in current.lines]
+            == [(ln.sku_id, ln.qty) for ln in order_lines]
+        )
+        if not unchanged:
+            self.draft = Draft(
+                id=self.draft_id,
+                version=1 if current is None else current.version + 1,
+                customer_id=slate.customer_id,
+                lines=order_lines,
+                customer_evidence=slate.customer_turn or evidence,
+                sku_evidence=sku_evidence,
+                qty_evidence=qty_evidence,
+            )
+            self.validate_draft(evidence=evidence)
+        draft = self.draft
+        assert draft is not None
+        validation = draft.validation
+        if validation is None:
+            return data.model_copy(update={"next": "Add the missing details."})
+        speak = None
+        if (
+            not unchanged
+            and validation.tier == "T1"
+            and not validation.low_confidence_slots
+            and not validation.requires_approval
+        ):
+            readback = self.readback()
+            speak = readback.data.speak if readback.ok else None
+            draft = self.draft or draft
+        elif draft.readback_version == draft.version:
+            speak = self._readback_text(draft)
+        return data.model_copy(
+            update={
+                "version": draft.version,
+                "state": "readback_pending" if speak else "validated",
+                "credit": validation.credit,
+                "issues": validation.issues,
+                "low_confidence_slots": [
+                    slot.model_dump(mode="json") for slot in validation.low_confidence_slots
+                ],
+                "requires_approval": validation.requires_approval,
+                "blocked": validation.blocked,
+                "speak": speak,
+                "next": (
+                    "Speak the speak field exactly, ask 'Confirm karun?' and wait for the rep."
+                    if speak
+                    else validation.next
+                ),
+            }
         )
 
     @_traced
