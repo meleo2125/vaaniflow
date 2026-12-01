@@ -101,6 +101,9 @@ class TypedSession:
     async def _turn(self, text: str) -> None:
         draft = self.engine.draft
         is_yes = draft and self.shown_readback == (draft.id, draft.version) and is_affirmative(text)
+        if not is_yes:
+            # Only a direct yes right after the displayed read-back may confirm it.
+            self.shown_readback = None
         self.engine.record_user_turn(text if is_yes else "")
         await self.ws.send_json(
             {"type": "transcript.user", "text": text, "lang": "hi-en", "final": True}

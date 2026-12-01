@@ -263,6 +263,10 @@ def test_typed_turns_require_readback_and_real_yes(monkeypatch: pytest.MonkeyPat
         assert FirestoreConnector(project).get_order("A-1042") is None
         turn("haa kardo?")
         assert FirestoreConnector(project).get_order("A-1042") is None
+        # Any turn that is not a direct yes spends the displayed read-back (as in voice).
+        turn("haa kardo")
+        assert FirestoreConnector(project).get_order("A-1042") is None
+        turn("read back")
         committed = turn("haa kardo")
         assert {"type": "order.update", "order_id": "A-1042", "status": "confirmed"} in committed
         replayed = turn("haan")
@@ -278,4 +282,59 @@ def test_typed_turns_require_readback_and_real_yes(monkeypatch: pytest.MonkeyPat
         order = FirestoreConnector(project).get_order("A-1042")
         assert order is not None and order["total"] == 2520 and order["readback_version"] == 2
         assert order["status"] == "confirmed"
+        ws.send_json({"type": "stop"})
+
+
+def test_typed_yes_after_a_declined_readback_does_not_commit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    try:
+        with socket.create_connection(("127.0.0.1", 8081), timeout=1):
+            pass
+    except OSError as exc:
+        pytest.skip(f"Local Firestore emulator on port 8081 unavailable ({exc.strerror})")
+
+    monkeypatch.setenv("FIRESTORE_EMULATOR_HOST", "127.0.0.1:8081")
+    project = f"demo-nahi-{uuid4().hex[:12]}"
+    monkeypatch.setenv("GCP_PROJECT_ID", project)
+    monkeypatch.setenv("DEMO_TOKEN", "synthetic-test")
+    monkeypatch.setenv("LIVE_MODEL", "scripted-live")
+    commit_seed(project)
+    live = ScriptedLive()
+
+    @asynccontextmanager
+    async def scripted(*args: object) -> AsyncIterator[ScriptedLive]:
+        yield live
+
+    monkeypatch.setattr(gateway, "open_live", scripted)
+    with (
+        TestClient(app) as client,
+        client.websocket_connect(
+            f"/ws/rep?session_id={uuid4()}&rep_id=R-01&pack=distributor_orders",
+            subprotocols=["vaaniflow", "vaaniflow.synthetic-test"],
+        ) as ws,
+    ):
+        ws.send_json(
+            {"type": "start", "pack": "distributor_orders", "rep_id": "R-01", "device": "test"}
+        )
+        assert ws.receive_json()["type"] == "session.ready"
+
+        def turn(text: str) -> list[dict]:
+            ws.send_json({"type": "text", "text": text})
+            events = []
+            while True:
+                event = ws.receive_json()
+                events.append(event)
+                if event == {"type": "state", "value": "listening"}:
+                    return events
+
+        turn("Sharmaji 5 bag 10 kilo atta")
+        shown = turn("read back")
+        assert any("Confirm karun?" in event.get("text", "") for event in shown)
+        # The rep declines and the model makes no edit. A later bare yes must not
+        # commit the read-back that was just declined.
+        turn("nahi")
+        turn("haan")
+        assert FirestoreConnector(project).get_order("A-1042") is None
+        assert live.responses["confirm_order"][-1]["code"] != "OK"
         ws.send_json({"type": "stop"})
