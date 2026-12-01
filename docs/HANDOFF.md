@@ -104,6 +104,27 @@ Not done / unverified
 
 Next: owner reviews; PRs #14, #15, #16 await merge; stage 5 (demo support) on the owner's go-ahead.
 
+### Stage 5: demo support, done in code (1 Dec 2026); typed golden path 6/6 locally, not yet run on the cloud
+
+Done (322 tests passed with the emulator; ruff clean on `services/api`)
+- `scripts/golden_path.py` (DEMO_SCRIPT section 7): typed golden path measured from gateway events and, with `--project`, from Firestore. Latest local run on the real Gemini Live stack (AI Studio `gemini-3.8-live`, owner resolved through the ERP endpoint, no WhatsApp): **6 of 6 runs passed all 13 checks** (draft, credit 46,500 vs 40,000, approval, read-back after approval, confirm A-1042, stock 175/70 and outstanding 46,500, undo, stock back to 200/80). Earlier runs failed 2 of 4 and 4 of 6 until the engine bugs below were fixed.
+- Measured per turn over those 6 runs (typed, local laptop to AI Studio): first `draft.update` 663 to 1,054 ms; agent text 10.3 to 11.7 s (line 1), 5.4 to 9.2 s (line 2), 5.3 to 6.8 s (line 3); approval decision to read-back text 5 to 16 ms. Typed mode waits for the model to finish its turn, so the agent-text times are not the voice latency.
+- New endpoints from the contract: `POST /api/approvals/{id}/resolve` (needs `X-Owner-Token` = `OWNER_TOKEN`, separate from the rep's `DEMO_TOKEN`; closed when unset), `POST /api/seed/reset` (needs `ALLOW_SEED_RESET=true` and the demo token). New gateway events `draft.update` and `approval.update` (contract, were never sent before).
+- Engine fixes found by the runs (D-72, D-73): spoken pack size in product names ("das kilo atta"), an unresolved or wrong-id item never vanishes or overwrites another line, a remove that finds nothing asks, an ambiguous word keeps a named line's product, typed spoken undo does not depend on the model. Two engine-reviewer rounds folded in with tests. Trace `tool_call` events now carry the model's arguments; the session-ended log carries the error message.
+- `docs/DEMO_SCRIPT.md` corrected (first line is 8 bags, because 20 bags already breaches the credit limit) and a "scripted run" section added.
+
+Not done / unverified
+- The cloud service is still revision 00002 (stage 4 code). It needs a redeploy for all stage 5 code, plus `OWNER_TOKEN` (optional secret) and `ALLOW_SEED_RESET` only while rehearsing. The golden path has not run on Cloud Run. `--owner whatsapp` on the cloud sends one real WhatsApp message and needs the owner's OK.
+- Voice (microphone) path: not run. Voice undo relies on a `next` hint on the confirm result (unmeasured live).
+- **D-51 claim guard is not built.** The model can still say an order is placed or cancelled with no matching tool result (seen on "Wapas karo." before the typed fix). Needs its own work package before recording.
+- The web `/rep` page only handles `order.update`; it has no draft card or approval display, no `/erp` Approve/Reject buttons, and `/trace` and `/erp` do not work on Cloud Firestore.
+- Known limit: "aur atta 5 bag" (add more) edits the one atta line; only the read-back shows it (D-72).
+- `contracts/firestore_schema.md` lists the approvals index as `status ASC, created_at DESC`; `firestore.indexes.json` and the deployed index use ASC.
+- Mock Tally server and `ErpConnector`: not started (stage 5 says only if time remains).
+- PRs #14, #15, #16 still await merge; the voice branch is not pushed and has no PR.
+
+Next: owner decides: (1) redeploy and run the golden path on Cloud Run, (2) build the claim guard, (3) web draft card and `/erp` approvals, (4) voice rehearsal on a phone.
+
 ## Resume commands
 ```
 cd /home/mukesh/projects/vaaniflow
@@ -113,3 +134,10 @@ cd services/api && uv run ruff check . && uv run ruff format --check . && uv run
 cd apps/web && npm test
 ```
 After PR #14 and #15 merge to `main`: `git fetch && git merge origin/main` on the voice branch (the same commits, so the merge should be clean).
+
+Scripted golden path (local; owner starts the emulator and uvicorn):
+```
+cd services/api
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8081 GCP_PROJECT_ID=demo-no-project OWNER_WHATSAPP= ALLOW_SEED_RESET=true DEMO_TOKEN=local-golden OWNER_TOKEN=local-owner uv run uvicorn app.main:app --port 8080 --env-file ../../.env
+DEMO_TOKEN=local-golden OWNER_TOKEN=local-owner FIRESTORE_EMULATOR_HOST=127.0.0.1:8081 uv run python ../../scripts/golden_path.py http://127.0.0.1:8080 --owner erp --reset --project demo-no-project --verbose
+```
