@@ -637,3 +637,51 @@ async def test_a_batch_of_lookups_runs_concurrently_and_answers_in_order(monkeyp
     responses = live.send_tool_response.await_args.kwargs["function_responses"]
     assert [response.id for response in responses] == ["c", "s"]
     assert session.turn.tool_ms < 500
+
+
+def traced(engine, name):
+    return [call.args for call in engine.emit_trace.call_args_list if call.args[3] == name]
+
+
+@pytest.mark.asyncio
+async def test_turn_timeline_events_record_transcript_final_and_model_first_token(monkeypatch):
+    session, ws, live, engine = setup_voice()
+    monkeypatch.setattr(
+        "app.agent.voice.dispatch",
+        lambda engine, call, evidence: {"ok": True, "code": "OK", "data": {}},
+    )
+    ticks = iter(float(100 + step * 0.5) for step in range(1000))
+    monkeypatch.setattr("app.agent.voice.monotonic", lambda: next(ticks))
+    await session._on_speech_end(1_000)
+    await session.on_message(transcribed("Sharma ji 5 bag atta"))
+    await session.on_message(tool("lookup", "find_customer", query="Sharma ji"))
+    [final] = traced(engine, "transcript_final")
+    assert final[1:3] == ("heard", "system") and final[4] == "ok"
+    assert isinstance(final[5], int) and final[5] >= 0
+    [first] = traced(engine, "model_first_token")
+    assert first[1:3] == ("speak", "agent")
+    assert first[6]["first"] == "tool_call"
+    assert first[5] >= final[5]
+
+
+@pytest.mark.asyncio
+async def test_audible_start_is_measured_on_the_client_clock_only():
+    session, ws, live, engine = setup_voice()
+    ws.receive.side_effect = [
+        {
+            "type": "websocket.receive",
+            "text": '{"type":"audio.started","client_ts":5000,"last_voiced_ts":3800,'
+            '"output_latency_ms":24}',
+        },
+        {"type": "websocket.receive", "text": '{"type":"audio.started","client_ts":"x"}'},
+        {
+            "type": "websocket.receive",
+            "text": '{"type":"audio.started","client_ts":5000,"last_voiced_ts":6000}',
+        },
+        {"type": "websocket.receive", "text": '{"type":"stop"}'},
+    ]
+    await session._receive_client()
+    [event] = traced(engine, "audible_start")
+    assert event[1:5] == ("speak", "system", "audible_start", "ok")
+    assert event[5] == 1200
+    assert event[6] == {"output_latency_ms": 24}

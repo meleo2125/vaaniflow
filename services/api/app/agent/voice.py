@@ -200,6 +200,7 @@ class VoiceTurn:
     readback: tuple[str, int, str] | None = None
     first_audio_at: int | None = None
     tool_ms: int = 0
+    first_token_traced: bool = False
 
 
 class VoiceSession:
@@ -223,6 +224,7 @@ class VoiceSession:
         self.shown_readback: tuple[str, int] | None = None
         self.snr: float | None = None
         self.speech_end: int | None = None
+        self.speech_end_rx: float | None = None
         self.engine_lock = asyncio.Lock()
         self.turn_lock = asyncio.Lock()
         self.interrupted = False
@@ -254,7 +256,7 @@ class VoiceSession:
             and transcription.text
         ):
             self.turn = VoiceTurn()
-            self.speech_end = None
+            self.speech_end = self.speech_end_rx = None
         if self.turn.evidence is not None or self.turn.rejected:
             return
         if transcription.text:
@@ -295,10 +297,45 @@ class VoiceSession:
     async def _on_speech_end(self, client_ts: int) -> None:
         async with self.turn_lock:
             self.speech_end = client_ts
+            self.speech_end_rx = monotonic()
             await self._finalize_unmarked_input()
+
+    def _ms_since_speech_end(self) -> int:
+        if self.speech_end_rx is None:
+            return 0
+        return max(0, int((monotonic() - self.speech_end_rx) * 1000))
+
+    def _trace(
+        self, kind: str, actor: str, name: str, latency_ms: int, detail: dict[str, object]
+    ) -> None:
+        # Queued by the trace writer; the engine wrapper drops a failed write.
+        self.engine.emit_trace(self.engine.session_id, kind, actor, name, "ok", latency_ms, detail)
+
+    async def _on_audible_start(self, event: dict) -> None:
+        # Both timestamps come from the browser clock, so no clock skew is involved.
+        started, voiced = event.get("client_ts"), event.get("last_voiced_ts")
+        if (
+            type(started) is not int
+            or type(voiced) is not int
+            or not 0 <= started - voiced <= 60_000
+        ):
+            return
+        detail: dict[str, object] = {}
+        output = event.get("output_latency_ms")
+        if type(output) in (int, float) and 0 <= output <= 5_000:
+            detail["output_latency_ms"] = output
+        self._trace("speak", "system", "audible_start", started - voiced, detail)
 
     async def _finalize_input(self) -> None:
         text = await self._emit_input(final=True)
+        if text:
+            self._trace(
+                "heard",
+                "system",
+                "transcript_final",
+                self._ms_since_speech_end(),
+                {"chars": len(text), "speech_end_seen": self.speech_end_rx is not None},
+            )
         await self.emit("state", value="thinking")
         async with self.engine_lock:
             self.turn.evidence = await asyncio.to_thread(self._order_evidence, text)
@@ -498,6 +535,7 @@ class VoiceSession:
                     message="The spoken read-back was incomplete. Ask to hear the order again.",
                 )
         speech_end, self.speech_end = self.speech_end, None
+        self.speech_end_rx = None
         if (
             turn.first_audio_at is not None
             and speech_end is not None
@@ -519,7 +557,7 @@ class VoiceSession:
         if content and content.interrupted:
             await self.emit("audio.flush")
             self.shown_readback = None
-            self.speech_end = None
+            self.speech_end = self.speech_end_rx = None
             self.turn = VoiceTurn()
             self.interrupted = True
         if message.tool_call_cancellation:
@@ -534,6 +572,25 @@ class VoiceSession:
             and (content.output_transcription or any(part.inline_data for part in parts or []))
         ):
             self.turn.reply_started = True
+        if not self.interrupted and not self.turn.first_token_traced:
+            first = (
+                "tool_call"
+                if message.tool_call
+                else "audio"
+                if any(part.inline_data for part in parts or [])
+                else "transcript"
+                if content and content.output_transcription and content.output_transcription.text
+                else None
+            )
+            if first:
+                self.turn.first_token_traced = True
+                self._trace(
+                    "speak",
+                    "agent",
+                    "model_first_token",
+                    self._ms_since_speech_end(),
+                    {"first": first, "speech_end_seen": self.speech_end_rx is not None},
+                )
         if content and content.input_transcription:
             await self._input(content.input_transcription)
         elif message.tool_call or self.turn.reply_started:
@@ -651,6 +708,8 @@ class VoiceSession:
                     timestamp = event.get("client_ts")
                     if type(timestamp) is int:
                         await self._on_speech_end(timestamp)
+                case "audio.started":
+                    await self._on_audible_start(event)
                 case "undo":
                     args = {key: value for key, value in event.items() if key != "type"}
                     async with self.engine_lock:
