@@ -45,6 +45,8 @@ def dispatch(
             return lookup(query).model_dump(mode="json")
     elif name == "update_order":
         return engine.update_order(args, evidence=evidence).model_dump(mode="json")
+    elif name == "request_approval":
+        return engine.request_approval(args, evidence=evidence).model_dump(mode="json")
     elif name == "upsert_draft":
         return engine.upsert_draft(args, evidence=evidence).model_dump(mode="json")
     elif name == "edit_draft_line":

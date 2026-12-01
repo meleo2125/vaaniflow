@@ -23,7 +23,7 @@ LEGACY_TOOLS = frozenset(
         "undo_order",
     }
 )
-SLATE_TOOLS = frozenset({"update_order", "confirm_order", "undo_order"})
+SLATE_TOOLS = frozenset({"update_order", "request_approval", "confirm_order", "undo_order"})
 
 
 def order_tool() -> str:

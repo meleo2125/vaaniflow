@@ -14,6 +14,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from firebase_admin.firestore import Client
 from google.genai import types
 
+from app.agent.approval_bridge import ApprovalBridge, owner_sender
 from app.agent.evidence import is_affirmative
 from app.agent.live import LiveSession, open_live, order_tool, receive_typed_turn
 from app.agent.prompt import build_prompt, catalog_block
@@ -61,11 +62,15 @@ async def _error(ws: WebSocket, code: str, message: str) -> None:
 
 
 class TypedSession:
-    def __init__(self, ws: WebSocket, engine: OrderEngine, live: LiveSession) -> None:
+    def __init__(
+        self, ws: WebSocket, engine: OrderEngine, live: LiveSession, bridge: ApprovalBridge
+    ) -> None:
         self.ws = ws
         self.engine = engine
         self.live = live
+        self.bridge = bridge
         self.shown_readback: tuple[str, int] | None = None
+        self.lock = asyncio.Lock()
 
     async def _agent_text(self, text: str) -> None:
         await self.ws.send_json({"type": "transcript.agent", "text": text, "final": True})
@@ -102,6 +107,10 @@ class TypedSession:
         return f"Please retype the {', and the '.join(labels)}."
 
     async def _turn(self, text: str) -> None:
+        async with self.lock:
+            await self._turn_locked(text)
+
+    async def _turn_locked(self, text: str) -> None:
         draft = self.engine.draft
         is_yes = draft and self.shown_readback == (draft.id, draft.version) and is_affirmative(text)
         if not is_yes:
@@ -161,9 +170,22 @@ class TypedSession:
                         elif data.get("low_confidence_slots"):
                             authoritative = self._clarification(data["low_confidence_slots"])
                         elif data.get("requires_approval"):
+                            reasons = " ".join(issue["message"] for issue in data["issues"])
                             authoritative = (
-                                "This draft needs owner approval. No order has been placed."
+                                f"Owner approval chahiye. {reasons} Owner se approval maangu?"
                             )
+                    elif call.name == "request_approval":
+                        if result["ok"]:
+                            self.bridge.watch(data["approval_id"])
+                            authoritative = (
+                                f"Owner ko WhatsApp bheja hai ({data['approval_id']}). "
+                                "Jawab aate hi bataunga."
+                                if data["sent_via"] == "whatsapp"
+                                else f"WhatsApp nahi gaya. Owner ERP me {data['approval_id']} "
+                                "approve kar sakte hain."
+                            )
+                        else:
+                            authoritative = str(result["message"])
                     elif call.name == "edit_draft_line" and result["ok"]:
                         draft_edited = True
                     elif call.name == "readback":
@@ -250,7 +272,44 @@ class TypedSession:
                 )
         await self.ws.send_json({"type": "state", "value": "listening"})
 
+    async def _approval_event(self, event: dict[str, object]) -> None:
+        async with self.lock:
+            draft = self.engine.draft
+            if draft is None or draft.approval_id != event["approval_id"]:
+                return
+            self.shown_readback = None
+            if event["status"] == "approved":
+                readback = await asyncio.to_thread(self.engine.readback)
+                if readback.ok:
+                    self.shown_readback = (readback.data.draft_id, readback.data.version)
+                    await self._agent_text(
+                        f"Approval aa gaya. {readback.data.speak} Confirm karun?"
+                    )
+                else:
+                    await self._agent_text(
+                        f"Approval aa gaya, par confirm nahi ho sakta: {readback.message}"
+                    )
+            elif event["status"] == "expired":
+                await self._agent_text(
+                    "Owner ne 15 minute me jawab nahi diya. Approval expire, order nahi hua."
+                )
+            else:
+                await self._agent_text(
+                    "Owner ne approval reject kar diya. Order nahi hua. Quantity kam karni hai?"
+                )
+
+    async def _pump_approvals(self) -> None:
+        while True:
+            await self._approval_event(await self.bridge.events.get())
+
     async def run(self) -> None:
+        pump = asyncio.create_task(self._pump_approvals())
+        try:
+            await self._frames()
+        finally:
+            pump.cancel()
+
+    async def _frames(self) -> None:
         while True:
             frame = await _frame(self.ws)
             if frame.get("type") == "stop":
@@ -296,6 +355,8 @@ async def rep_socket(ws: WebSocket) -> None:
         return
     client: Client | None = None
     traces: TraceWriter | None = None
+    bridge: ApprovalBridge | None = None
+    engine: OrderEngine | None = None
     try:
         start = await _frame(ws)
         if start.get("type") != "start" or start.get("pack") != PACK or start.get("rep_id") != REP:
@@ -307,6 +368,8 @@ async def rep_socket(ws: WebSocket) -> None:
         client = Client(project=project)
         erp = FirestoreConnector(project, client=client)
         traces = TraceWriter()
+        loop = asyncio.get_running_loop()
+        bridge = ApprovalBridge(loop, client)
         customers, skus = await asyncio.gather(
             asyncio.to_thread(erp.list_customers),
             asyncio.to_thread(erp.list_skus),
@@ -329,6 +392,8 @@ async def rep_socket(ws: WebSocket) -> None:
             rep_id=REP,
             emit_trace=traces.emit,
             catalog=(customers, skus),
+            notify_owner=owner_sender(loop),
+            on_approval=bridge.push,
         )
         local_customers = [row for row in customers if row.get("route") == ROUTE]
         route_customers = ", ".join(str(row["name"]) for row in local_customers)
@@ -351,7 +416,7 @@ async def rep_socket(ws: WebSocket) -> None:
                 lexicon = voice_lexicon(engine, customers, skus)
                 await VoiceSession(ws, engine, live, lexicon).run()
             else:
-                await TypedSession(ws, engine, live).run()
+                await TypedSession(ws, engine, live, bridge).run()
         await ws.close()
     except WebSocketDisconnect:
         pass
@@ -363,6 +428,10 @@ async def rep_socket(ws: WebSocket) -> None:
         except (WebSocketDisconnect, RuntimeError):
             pass
     finally:
+        if bridge is not None:
+            bridge.close()
+        if engine is not None:
+            await asyncio.to_thread(engine.close)
         if traces is not None:
             await asyncio.to_thread(traces.close)
         if client is not None:

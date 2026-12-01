@@ -140,7 +140,7 @@ def test_slate_mode_exposes_only_the_slate_tools(monkeypatch: pytest.MonkeyPatch
     pack = load_pack("distributor_orders")
     monkeypatch.delenv("ORDER_TOOL", raising=False)
     names = {d.name for d in live_config(pack, "p").tools[0].function_declarations}
-    assert names == {"update_order", "confirm_order", "undo_order"}
+    assert names == {"update_order", "request_approval", "confirm_order", "undo_order"}
     monkeypatch.setenv("ORDER_TOOL", "legacy")
     names = {d.name for d in live_config(pack, "p").tools[0].function_declarations}
     assert "upsert_draft" in names and "update_order" not in names
