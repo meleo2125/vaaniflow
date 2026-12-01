@@ -13,6 +13,8 @@ from google.adk.runners import InMemoryRunner
 from google.adk.tools.mcp_tool import McpToolset, StreamableHTTPConnectionParams
 from google.genai import types
 
+from app.tokens import env_token
+
 TOOLS = ["get_order", "credit_exposure", "list_pending_approvals"]
 APP = "vaaniflow-ops"
 INSTRUCTION = """You are the owner's read-only operations assistant at an FMCG distributor.
@@ -49,7 +51,7 @@ class OpsSettings:
 
     @classmethod
     def from_env(cls) -> "OpsSettings":
-        model, token = os.getenv("OPS_MODEL"), os.getenv("OPS_MCP_TOKEN")
+        model, token = env_token("OPS_MODEL"), env_token("OPS_MCP_TOKEN")
         missing = [
             name for name, value in (("OPS_MODEL", model), ("OPS_MCP_TOKEN", token)) if not value
         ]

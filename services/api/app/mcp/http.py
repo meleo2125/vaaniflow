@@ -21,6 +21,7 @@ from app.engine.drafts import OrderEngine
 from app.engine.trace import TraceWriter
 from app.mcp.server import build_read_server
 from app.packs import load_pack
+from app.tokens import env_token
 
 logger = logging.getLogger(__name__)
 PACK = "distributor_orders"
@@ -71,10 +72,10 @@ class McpHttp:
 
     @asynccontextmanager
     async def lifespan(self, app: FastAPI) -> AsyncIterator[None]:
-        if not os.getenv(self._token_env):
+        if not env_token(self._token_env):
             yield
             return
-        if self._not_same_as and os.getenv(self._not_same_as) == os.getenv(self._token_env):
+        if self._not_same_as and env_token(self._not_same_as) == env_token(self._token_env):
             # One credential must not open both routes.
             logger.error(
                 "%s equals %s: the route stays closed (404)", self._token_env, self._not_same_as
@@ -106,7 +107,7 @@ class McpHttp:
             traces.close()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        expected = os.getenv(self._token_env)
+        expected = env_token(self._token_env)
         manager = self._manager
         if scope["type"] != "http" or not expected or manager is None:
             await PlainTextResponse("Not found", status_code=404)(scope, receive, send)

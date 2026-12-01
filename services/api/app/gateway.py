@@ -29,6 +29,7 @@ from app.engine.trace import TraceWriter, conversation_detail
 from app.mcp.host import McpToolHost
 from app.mcp.server import ALLOW
 from app.packs import load_pack
+from app.tokens import env_token
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -39,7 +40,7 @@ SUBPROTOCOL = "vaaniflow"
 
 
 def _authorized(ws: WebSocket) -> bool:
-    expected = os.getenv("DEMO_TOKEN")
+    expected = env_token("DEMO_TOKEN")
     offered = (
         ws.headers.get("x-demo-token", ""),
         ws.query_params.get("token", ""),

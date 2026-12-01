@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.engine import approvals
 from app.engine.seed import commit_seed
+from app.tokens import env_token
 
 logger = logging.getLogger(__name__)
 OWNER = "O-01"
@@ -20,14 +21,14 @@ router = APIRouter(prefix="/api")
 
 
 def require_token(x_demo_token: str = Header(default="")) -> None:
-    expected = os.getenv("DEMO_TOKEN")
+    expected = env_token("DEMO_TOKEN")
     if not expected or not compare_digest(expected.encode(), x_demo_token.encode()):
         raise HTTPException(status_code=401)
 
 
 def require_owner(x_owner_token: str = Header(default="")) -> None:
     """The owner's own credential. The rep's DEMO_TOKEN must not approve the rep's own order."""
-    expected = os.getenv("OWNER_TOKEN")
+    expected = env_token("OWNER_TOKEN")
     if not expected or not compare_digest(expected.encode(), x_owner_token.encode()):
         raise HTTPException(status_code=401)
 
