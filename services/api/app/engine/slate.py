@@ -283,9 +283,13 @@ class SlateMerge:
                 for ln in slate.lines
                 if ln.sku_id in resolved.options and ln.key not in self.fresh
             ]
-            if resolved.entity_id is None and target is None and len(held) == 1:
-                # "atta 25 bag" with one atta line in the draft edits that line.
-                resolved = replace(resolved, entity_id=held[0].sku_id, options=())
+            if resolved.entity_id is None and resolved.options:
+                if target is not None and target.sku_id in resolved.options:
+                    # A named line keeps its product when the word fits it ("L1 ... atta").
+                    resolved = replace(resolved, entity_id=target.sku_id, options=())
+                elif target is None and len(held) == 1:
+                    # "atta 25 bag" with one atta line in the draft edits that line.
+                    resolved = replace(resolved, entity_id=held[0].sku_id, options=())
             same = next(
                 (
                     ln

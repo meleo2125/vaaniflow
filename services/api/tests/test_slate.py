@@ -568,3 +568,30 @@ def test_atta_stays_ambiguous_when_the_draft_has_two_atta_lines(rep: Rep) -> Non
     result = rep.says("Nahi, atta 25 bag", {"items": [item("atta", 25, unit="bag")]})
     assert sorted(ln.status for ln in result.data.lines) == ["ambiguous", "ok", "ok"]
     assert result.data.speak is None
+
+
+@pytest.mark.parametrize(
+    "sku",
+    [
+        {"query": "atta", "heard": "atta"},
+        {"id": "SKU-ATTA-10", "heard": "atta"},
+        {"query": "atta", "id": "SKU-ATTA-10", "heard": "atta"},
+    ],
+)
+def test_naming_a_line_with_an_ambiguous_word_keeps_its_product(rep: Rep, sku: dict) -> None:
+    rep.says(
+        "Sharma ji ke yahan 8 bag das kilo atta aur 10 case Parle-G",
+        {
+            "customer": {"query": "Sharma ji"},
+            "items": [item("10 kilo atta", 8, unit="bag"), item("Parle-G", 10, unit="case")],
+        },
+    )
+    result = rep.says(
+        "Nahi, atta 25 bag",
+        {"items": [{"line": "L1", "sku": sku, "qty": 25, "unit": "bag"}]},
+    )
+    assert [(ln.sku_id, ln.qty, ln.status) for ln in result.data.lines] == [
+        (ATTA, 25, "ok"),
+        (PARLE, 10, "ok"),
+    ]
+    assert result.data.total == 12900
