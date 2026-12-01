@@ -34,7 +34,7 @@ REASK = "Awaaz clear nahi aayi, dobara bolna?"
 COMMANDS = frozenset(
     "order likh likho confirm confirmation undo cancel wapas dobara nahi nahin nhi no na "
     "haan han haa ha yes readback repeat badlo badal बताइए लिख लिखो ऑर्डर नहीं हाँ हां "
-    "वापस बदल आर्डर कन्फर्म ஆம் இல்லை".split()
+    "वापस बदल आर्डर कन्फर्म ஆம் இல்லை कैंसिल कैंसल अच्छा ठीक theek thik accha achha".split()
 )
 YES_NO = frozenset("haan han haa ha yes no na nahi nahin nhi हाँ हां नहीं ஆம் இல்லை".split())
 NON_HINGLISH = frozenset("¿¡ñőűãõçè")

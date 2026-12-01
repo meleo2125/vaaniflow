@@ -26,6 +26,8 @@ SCRIPT: dict[str, list[list[tuple[str, dict]]]] = {
     "nahi, chhe bag": [[("draft_order", order(6))]],
     "confirm kar do": [[("confirm_order", {"rep_confirmed": True})]],
     "kaun kaun se retailers hain": [[("list_customers", {"limit": 3})]],
+    "dono order cancel kar do": [[("undo_order", {})]],
+    "हां, कर दो": [[("undo_order", {})]],
     "purana tool": [[("update_order", {"customer": {"query": "Sharma ji"}})]],
     "Verma ji do bag": [
         [("draft_order", {"customer_id": "C-004", "lines": [{"sku_id": ATTA, "qty": 2}]})]
@@ -156,6 +158,18 @@ def test_typed_next_order_after_a_commit_is_a_fresh_order(session) -> None:
     turn("haan")
     reply = turn("Verma ji do bag")
     assert "Verma Mart: 2 bag Atta 10 kg bag, total Rs 840." in shown(reply)
+    ws.send_json({"type": "stop"})
+
+
+def test_typed_a_vague_cancel_is_offered_and_the_next_yes_undoes_that_order(session) -> None:
+    ws, live, project, turn = session
+    turn(FIRST)
+    turn("haan")
+    offer = turn("dono order cancel kar do")
+    assert "undone" not in shown(offer).lower()
+    assert not [e for e in offer if e.get("status") == "undone"]
+    done = turn("हां, कर दो")
+    assert [e for e in done if e.get("type") == "order.update" and e.get("status") == "undone"]
     ws.send_json({"type": "stop"})
 
 

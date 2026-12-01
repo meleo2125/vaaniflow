@@ -190,16 +190,14 @@ class TypedSession:
 
         if is_undo_request(text):
             # A spoken undo of this session's order does not depend on the model calling the tool.
-            undone = await asyncio.to_thread(
-                partial(self.engine.undo_order, {}, own_session_only=True)
-            )
-            if undone.ok or undone.code != "NOT_FOUND":
+            undone = await asyncio.to_thread(self.engine.request_undo, text)
+            if undone.ok or undone.code in ("UNDO_NOT_ALLOWED", "INTERNAL_ERROR"):
                 await self._agent_text(
                     await self._order_reply("undo_order", undone.model_dump(mode="json"))
                 )
                 await self.ws.send_json({"type": "state", "value": "listening"})
                 return
-            # Nothing was confirmed here: "cancel karo" may mean the draft, so the model handles it.
+            # Nothing to undo here, or the engine wants a yes first: the model handles the turn.
 
         evidence = await asyncio.to_thread(turn_evidence, self.engine, text, uuid4().hex)
         self.current_evidence = evidence

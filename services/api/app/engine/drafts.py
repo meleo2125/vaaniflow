@@ -14,7 +14,7 @@ from typing import Concatenate
 from firebase_admin.firestore import Client
 from pydantic import ValidationError
 
-from app.agent.evidence import is_affirmative, is_consent
+from app.agent.evidence import is_affirmative, is_consent, is_undo_request
 from app.connectors.firestore import ErpConnector, Record
 from app.engine import approvals
 from app.engine.catalog import Customer, Sku
@@ -26,7 +26,7 @@ from app.engine.matching import spoken_alias
 from app.engine.policy import OrderPolicy
 from app.engine.slate import WINDOW, Slate, SlateMerge, spoken_numbers
 from app.engine.trace import TraceSink, best_effort, emit
-from app.engine.undo import ALREADY_DISPATCHED, commit_undo
+from app.engine.undo import ALREADY_DISPATCHED, commit_undo, latest_confirmed
 from app.engine.validate import OrderValidationData, evaluate_draft
 from app.packs import ActionPack
 from app.tool_models import (
@@ -191,6 +191,9 @@ class OrderEngine:
         self.on_approval = on_approval
         self.approval_offer: tuple[str, int, int] | None = None
         self.user_turns = 0
+        # The order the rep was asked to undo and the rep turn it was asked on: (order_id, turn).
+        self.undo_offer: tuple[str, int] | None = None
+        self.undo_spent_turn: int | None = None
         self.draft: Draft | None = None
         self.slate = Slate()
         # The rep's last turns, tool call or not (D-82): the evidence window for update_order.
@@ -434,6 +437,7 @@ class OrderEngine:
         if not clean and draft.readback_version is not None:
             # Blocked, or now needs an approval it has not got: the earlier read-back is void.
             self.draft = draft = replace(draft, readback_version=None, readback_at=None)
+        self.undo_offer = None
         self.approval_offer = None
         if (
             validation.requires_approval
@@ -1226,6 +1230,7 @@ class OrderEngine:
             # The next order starts on a clean slate. An undo of this order restores it.
             self.committed_slate = (data.order_id, self.slate)
             self.anomaly_asked = None
+            self.undo_offer = None
             self.slate = Slate()
             self.replaces = None
             if self.slate_draft:
@@ -1241,6 +1246,52 @@ class OrderEngine:
             message=message,
             data=data,
         )
+
+    @_traced
+    def request_undo(self, heard: str) -> ToolResult[UndoOrderData]:
+        """Undo on the rep's own words. A plain "cancel this" undoes the newest order when it is
+        still confirmed. Anything else (both, a name, a question, a newer order that cannot be
+        undone) gets one offer, and only the rep's very next turn, a yes, undoes that order.
+        One rep turn undoes at most one order. A yes with no offer undoes nothing."""
+        if self.firestore is None:
+            return _failure("INTERNAL_ERROR", "Order storage is unavailable.")
+        offer, self.undo_offer = self.undo_offer, None
+        said = heard.strip()
+        if self.undo_spent_turn == self.user_turns:
+            return _failure(
+                "NO_USER_CONFIRMATION",
+                "An order was already undone on this turn.",
+                "Tell the rep it is done. Ask again for any other order.",
+            )
+        found = latest_confirmed(self.firestore, self.session_id)
+        if is_undo_request(said) and found is not None and found[3]:
+            return self._undo_on_turn({"order_id": found[0]})
+        yes = is_affirmative(said)
+        if yes and offer is not None and self.user_turns == offer[1] + 1:
+            return self._undo_on_turn({"order_id": offer[0]})
+        if not said or yes or is_consent(said):
+            return _failure(
+                "NO_USER_CONFIRMATION",
+                "The rep has not asked to undo an order.",
+                "Ask which order to undo. Do not say anything is cancelled.",
+            )
+        if found is None:
+            return _failure("NOT_FOUND", "No confirmed order in this session can be undone.")
+        order_id, total, name, _ = found
+        self.undo_offer = (order_id, self.user_turns)
+        return _failure(
+            "NO_USER_CONFIRMATION",
+            "Undo is not confirmed yet.",
+            f"Ask the rep: undo order {order_id} for {name}, Rs {total:,}? Wait for a direct "
+            "yes on their next turn, then call undo_order again. Only one order is undone per "
+            "yes. Do not say it is cancelled until undo_order succeeds.",
+        )
+
+    def _undo_on_turn(self, proposal: dict[str, object]) -> ToolResult[UndoOrderData]:
+        result = self.undo_order(proposal, own_session_only=True)
+        if result.ok:
+            self.undo_spent_turn = self.user_turns
+        return result
 
     @_traced
     def undo_order(
@@ -1270,6 +1321,7 @@ class OrderEngine:
             }
             return _failure(code, messages[code])
         self.anomaly_asked = None
+        self.undo_offer = None
         idle = not (self.slate.customer_id or self.slate.customer_options or self.slate.lines)
         if idle and self.committed_slate and self.committed_slate[0] == data.order_id:
             self.slate = self.committed_slate[1]

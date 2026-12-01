@@ -22,6 +22,9 @@ from app.packs import load_pack
         ("haan", 20, False),
         ("nahi chhe bag", 20, False),
         ("6", 20, False),
+        ("अच्छा ठीक है।", 20, False),
+        ("thanks for watching", 20, True),
+        ("कैंसिल कर दो", 20, False),
     ],
 )
 def test_voice_junk_gate(text, snr, junk):

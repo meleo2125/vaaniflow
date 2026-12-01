@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable, Sequence
 
 from google.genai import types
 
-from app.agent.evidence import is_undo_request, typed_quantities
+from app.agent.evidence import typed_quantities
 from app.agent.live import order_tool
 from app.engine.confidence import SpeechEvidence
 from app.engine.drafts import OrderEngine
@@ -67,15 +67,8 @@ def dispatch(
     elif name == "confirm_order":
         return engine.confirm_order(args).model_dump(mode="json")
     elif name == "undo_order":
-        if is_undo_request(evidence.transcript or ""):
-            # A standalone undo applies to the current session's order.
-            return engine.undo_order({}).model_dump(mode="json")
-        return ToolFailure(
-            ok=False,
-            code="NO_USER_CONFIRMATION",
-            message="Use a direct undo command for the last order in this session.",
-            data=OpenToolData(),
-        ).model_dump(mode="json")
+        # Only the rep's own words undo an order: a plain command, or a yes to the engine's offer.
+        return engine.request_undo(evidence.transcript or engine.last_heard).model_dump(mode="json")
     return ToolFailure(
         ok=False,
         code="INVALID_STATE",
