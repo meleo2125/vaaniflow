@@ -25,7 +25,12 @@ def mount_web(api: FastAPI, dist: Path) -> None:
         return
     for route in WEB_ROUTES:
         api.add_api_route(
-            route, lambda: FileResponse(index), methods=["GET"], include_in_schema=False
+            route,
+            # Revalidate every visit: asset names change with each build, so a stale page
+            # would point at files that no longer match what was deployed.
+            lambda: FileResponse(index, headers={"Cache-Control": "no-cache"}),
+            methods=["GET"],
+            include_in_schema=False,
         )
     api.mount("/", StaticFiles(directory=dist), name="web")
 

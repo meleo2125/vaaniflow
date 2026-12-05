@@ -1,13 +1,15 @@
 import { collection, orderBy, query, where } from 'firebase/firestore'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import '../erp.css'
+import JourneyStrip from '../components/JourneyStrip'
 import { dateTime, money } from '../format'
 import { orderStatusLabel, parseOrder } from '../orders'
 import { parseApproval, parseCustomer, parseSku } from '../records'
 import type { Approval } from '../records'
 import { useQuery } from '../useQuery'
+import { useDemoApproval, useJourney, usePicks } from '../useSession'
 import type { Live } from '../useQuery'
 
 const OWNER = 'O-01'
@@ -66,6 +68,11 @@ export default function Erp() {
     parseApproval,
   )
   const [token, setToken] = useState('')
+  const demoApproval = useDemoApproval()
+  useEffect(() => { document.title = 'Back office · DistroOS' }, [])
+  const { picks } = usePicks()
+  const latest = picks[0]
+  const progress = useJourney(latest?.sessionId ?? '')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState('')
 
@@ -73,7 +80,7 @@ export default function Erp() {
   const nameOf = (id: string) => names.get(id) ?? id
 
   async function resolve(approval: Approval, decision: 'approve' | 'reject') {
-    if (!token.trim()) {
+    if (!demoApproval && !token.trim()) {
       setMessage('Enter the owner token first.')
       return
     }
@@ -82,7 +89,7 @@ export default function Erp() {
     try {
       const response = await fetch(`/api/approvals/${approval.id}/resolve`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-owner-token': token.trim() },
+        headers: { 'content-type': 'application/json', ...(demoApproval ? {} : { 'x-owner-token': token.trim() }) },
         body: JSON.stringify({ decision, by: OWNER }),
       })
       setMessage(
@@ -135,7 +142,17 @@ export default function Erp() {
         </header>
 
         <main className="erp-content">
+          <p className="erp-intro">
+            This is the back office the voice agent books into. When a rep’s order needs the owner, it waits in
+            Approvals below. Nothing is written here until the engine has checked it.
+          </p>
           <section id="overview" aria-label="Overview">
+            {latest && (
+              <div className="erp-latest">
+                <p><strong>Latest voice order: {latest.orderId} · {nameOf(latest.customerId)}</strong> · {money.format(latest.total)} · {orderStatusLabel(latest.status)}</p>
+                <JourneyStrip stages={progress.stages} />
+              </div>
+            )}
             <dl className="kpis" aria-label="At a glance">
               <Kpi label="Confirmed sales" value={orders.status === 'ready' ? money.format(sold.reduce((sum, o) => sum + o.total, 0)) : '…'}
                 note={orders.status === 'ready' ? `${sold.length} order${sold.length === 1 ? '' : 's'}` : undefined} />
@@ -175,13 +192,19 @@ export default function Erp() {
                 ))}
               </ul>
             )}
-            {waiting.length > 0 && (
+            {waiting.length > 0 && !demoApproval && (
               <form className="owner-token field" onSubmit={(event) => event.preventDefault()}>
                 <label htmlFor="owner-token">Owner token (for the buttons above)</label>
                 <input id="owner-token" type="password" autoComplete="off" value={token}
                   onChange={(event) => setToken(event.target.value)} />
                 {message && <p className="feedback" role="status">{message}</p>}
               </form>
+            )}
+            {demoApproval && (
+              <div className="owner-token">
+                <p className="hint">Demo: you are approving as the owner. In real use the owner approves on WhatsApp or with a token.</p>
+                {message && <p className="feedback" role="status">{message}</p>}
+              </div>
             )}
           </section>
 

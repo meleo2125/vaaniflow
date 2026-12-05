@@ -1,5 +1,5 @@
-import { lazy, Suspense } from 'react'
-import { Link, NavLink, Navigate, Outlet, Route, Routes } from 'react-router-dom'
+import { lazy, Suspense, useEffect } from 'react'
+import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import { useI18n } from './i18n'
 import Rep from './routes/Rep'
 const Erp = lazy(() => import('./routes/Erp'))
@@ -10,8 +10,13 @@ const icon = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strok
 /** VaaniFlow's own frame: a rail on a desktop, a slim bar on a phone. The ERP has a separate frame. */
 function VaaniFlowShell() {
   const { t } = useI18n()
+  const { pathname } = useLocation()
+  useEffect(() => {
+    document.title = `${pathname.startsWith('/trace') ? t('nav.trace') : t('nav.rep')} · VaaniFlow`
+  }, [pathname, t])
   return (
     <div className="vf">
+      <a className="skip" href="#main">Skip to content</a>
       <header className="vf-rail">
         <NavLink className="vf-brand" to="/rep" aria-label="VaaniFlow, field sales">
           <img src="/logo-mark.svg" alt="" width="40" height="40" />
@@ -31,7 +36,7 @@ function VaaniFlowShell() {
           <span>{t('nav.erp')}</span>
         </Link>
       </header>
-      <main className="vf-main"><Outlet /></main>
+      <main className="vf-main" id="main"><Outlet /></main>
     </div>
   )
 }
