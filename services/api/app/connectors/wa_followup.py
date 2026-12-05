@@ -28,7 +28,9 @@ async def _send(session_id: object, to: str | None, text: str, name: str, order_
         await whatsapp.send_text(to, text)
     except Exception as error:
         status = "error"
-        logger.warning("WhatsApp follow-up failed (%s)", type(error).__name__)
+        # WhatsAppError text is written to be safe: status and Meta error code, never a number.
+        reason = str(error) if isinstance(error, whatsapp.WhatsAppError) else type(error).__name__
+        logger.warning("WhatsApp follow-up failed (%s)", reason)
     if isinstance(session_id, str):
         await asyncio.to_thread(
             best_effort(emit),
