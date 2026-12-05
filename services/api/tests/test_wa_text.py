@@ -58,11 +58,27 @@ def test_the_owner_request_carries_every_fact_in_every_language(language: str) -
     assert "Atta 10 kg bag" in text and "Parle-G biscuits (12 packs)" in text
 
 
-def test_the_owner_request_is_short_lines_not_one_run() -> None:
-    lines = request("en").splitlines()
-    assert 5 <= len(lines) <= 9
+def test_the_owner_request_is_short_sections_not_one_run() -> None:
+    text = request("en")
+    sections = text.split("\n\n")
+    assert len(sections) == 5  # who, items, total, why, rep
+    lines = [line for line in text.splitlines() if line]
+    assert 7 <= len(lines) <= 10
     assert all(len(line) <= 80 for line in lines)
-    assert len(request("en")) <= 1024  # WhatsApp's limit for a button message body
+    assert len(text) <= 1024  # WhatsApp's limit for a button message body
+
+
+def test_labels_and_the_total_are_bold_and_every_asterisk_is_paired() -> None:
+    for language in LANGUAGES:
+        text = request(language)
+        assert text.count("*") % 2 == 0
+        assert re.search(r"^\*[^*]+\*$", text.splitlines()[0])  # the head
+        assert any(line.startswith("*") and "12,900" in line for line in text.splitlines())
+
+
+def test_a_name_with_formatting_marks_cannot_break_the_layout() -> None:
+    text = request("en", customer="Ram *& _Sons_", lines=[Line("Atta *10* kg", 5, "bag", 100)])
+    assert text.count("*") % 2 == 0 and "_Sons_" not in text and "Ram & Sons" in text
 
 
 def test_the_script_matches_the_language() -> None:

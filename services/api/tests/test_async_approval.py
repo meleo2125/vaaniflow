@@ -207,7 +207,7 @@ def test_the_default_language_is_english(session: Session) -> None:
     session.golden()
     session.ask_owner()
     assert session.doc("approvals", "AP-0007")["language"] == "en"
-    assert session.notify.call_args.args[1].startswith("Approval AP-0007 · Order A-1042")
+    assert session.notify.call_args.args[1].startswith("*Approval AP-0007 · Order A-1042*")
 
 
 # --- what is sent after the owner decides ---------------------------------------------------
