@@ -36,6 +36,14 @@ def tokens(text: str) -> tuple[str, ...]:
     return tuple("".join(chars).split())
 
 
+def split_size(words: tuple[str, ...]) -> tuple[str, ...]:
+    """Pull a glued size apart: "20kg" -> "20", "kg" ("kg20" -> "kg", "20")."""
+    parts: list[str] = []
+    for word in words:
+        parts.extend(re.findall(r"\d+|\D+", word) if word.isalnum() else [word])
+    return tuple(parts)
+
+
 def _latin(word: str) -> str:
     parts = []
     for index, char in enumerate(word):
@@ -64,6 +72,9 @@ def contains(words: tuple[str, ...], phrase: tuple[str, ...]) -> bool:
         words[index : index + len(phrase)] == phrase
         for index in range(len(words) - len(phrase) + 1)
     )
+
+
+COVERED_NAME = 0.95  # a size was said and the words said and the product's own words coincide
 
 
 @dataclass(frozen=True)
@@ -125,6 +136,8 @@ def _rank(
     if not query:
         return []
     query_form = _forms(pack, query, customer=customer)
+    sizes = set() if customer else _asked_sizes(pack, query)
+    joining = {phonetic(word) for word in linking_words(pack)}
     honorifics = pack.lexicon.get("customers", {}).get("honorifics", []) if customer else []
     honorific_forms = {phonetic(word) for word in honorifics}
     anchors = set(query_form) - honorific_forms
@@ -135,8 +148,16 @@ def _rank(
         assert isinstance(aliases, list)
         score = 0.0
         exact = False
-        for alias in [record["name"], *aliases]:
-            words = tokens(alias)
+        spoken = [
+            tokens(alias) if customer else split_size(tokens(alias))
+            for alias in [record["name"], *aliases]
+        ]
+        if sizes:
+            # A size was said: a product that only comes in other sizes is not a candidate.
+            numbers = {word for words in spoken for word in words if word.isdigit()}
+            if numbers and numbers.isdisjoint(sizes):
+                continue
+        for words in spoken:
             form = _forms(pack, words, customer=customer)
             joined_honorific = (
                 len(form) > 1 and form[-1] in honorific_forms and query_form == ("".join(form),)
@@ -152,6 +173,15 @@ def _rank(
                 len(query_form) == len(form) and not anchors.isdisjoint(form)
             ):
                 score = max(score, fuzz.ratio(" ".join(query_form), " ".join(form)) / 100)
+            if sizes and len(form) > 1 and set(form) <= set(query_form):
+                # Everything the product is called was said, in any order, with filler words
+                # between ("aata 20 kilo ka bag"): as sure as the exact name.
+                score = max(score, COVERED_NAME)
+        if sizes and len(query_form) > 1:
+            # "20kg bag", "25 kg chawal": every word said is one of this product's own words.
+            vocabulary = {word for words in spoken for word in _forms(pack, words, customer=False)}
+            if {word for word in query_form if word not in joining} <= vocabulary:
+                score = max(score, COVERED_NAME)
         if score > cutoff:
             matches.append(
                 Match(record, score, exact, route is not None and record.get("route") == route)
@@ -185,6 +215,15 @@ def rank_customers(
     return _rank(pack, records, stripped, customer=True, route=route, id_field=id_field)
 
 
+def linking_words(pack: ActionPack) -> set[str]:
+    """Hindi joining words ("wale", "ka", "ke") that carry no name or size."""
+    return {
+        word
+        for phrase in pack.lexicon.get("customers", {}).get("area_words", [])
+        for word in tokens(str(phrase))
+    }
+
+
 def split_area(
     pack: ActionPack,
     words: tuple[str, ...],
@@ -196,11 +235,7 @@ def split_area(
     and its linking words ("wale", "ke") are taken out. "SV Road", "S V Road" and "एसवी रोड" all
     meet the area "SV Road". With `name_needed`, an area said alone is not used: nothing is left
     to match."""
-    linking = {
-        word
-        for phrase in pack.lexicon.get("customers", {}).get("area_words", [])
-        for word in tokens(str(phrase))
-    }
+    linking = linking_words(pack)
     for area in sorted(areas, key=lambda name: -len(tokens(name))):
         target = "".join(phonetic(word) for word in tokens(area))
         for size in range(min(len(words), 6), 0, -1):
@@ -212,6 +247,23 @@ def split_area(
     return None, words
 
 
+def _asked_sizes(pack: ActionPack, query: tuple[str, ...]) -> set[str]:
+    """The numbers in a product query that name a size ("20 kg bag"). A count right before a
+    count unit ("10 bag atta") is a quantity, not a size, and is left out."""
+    units = pack.lexicon.get("units", {})
+    counted = {
+        word
+        for unit, aliases in units.items()
+        for word in (unit, *(aliases if isinstance(aliases, list) else []))
+    }
+    counted = {singular(word) for alias in counted for word in tokens(str(alias))} | counted
+    return {
+        word
+        for index, word in enumerate(query)
+        if word.isdigit() and not (index + 1 < len(query) and singular(query[index + 1]) in counted)
+    }
+
+
 def rank_skus(
     pack: ActionPack,
     records: list[Record],
@@ -219,7 +271,9 @@ def rank_skus(
     *,
     id_field: str = "sku_id",
 ) -> list[Match]:
-    return _rank(pack, records, tokens(query), customer=False, route=None, id_field=id_field)
+    return _rank(
+        pack, records, split_size(tokens(query)), customer=False, route=None, id_field=id_field
+    )
 
 
 def spoken_alias(transcript: str, name: str, aliases: list[str]) -> str | None:
