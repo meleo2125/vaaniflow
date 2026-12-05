@@ -171,7 +171,7 @@ export default function Trace() {
     <section className="trace" aria-labelledby="trace-title">
       <div className="page-heading">
         <div>
-          <h1 id="trace-title">What happened</h1>
+          <h1 id="trace-title">Story</h1>
           <p className="subtitle">
             A rep says an order out loud. Here is everything that happened to it, step by step, until it was booked and
             everyone was told.
@@ -194,7 +194,7 @@ export default function Trace() {
           <h2>{sessionId ? 'Nothing to replay in this session yet' : 'No orders yet'}</h2>
           <p>Say an order on the Rep screen and every step shows up here within a second.</p>
           <div className="empty-actions">
-            <Link className="btn primary" to="/rep">Open the Rep app</Link>
+            <Link className="btn primary" to="/rep">Start an order</Link>
             {picks.length > 0 && <Link className="btn" to={`/trace?session=${picks[0].sessionId}`}>See the last order</Link>}
           </div>
         </div>
