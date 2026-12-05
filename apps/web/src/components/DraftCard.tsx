@@ -1,23 +1,25 @@
 import { money } from '../format'
 import type { Draft } from '../draft'
+import { useI18n } from '../i18n'
+import type { Key } from '../i18n/strings'
 
 export type Approval = { id: string; status: string }
 export type PlacedOrder = { id: string; status: string }
 
-const APPROVAL_LABELS: Record<string, string> = {
-  pending: 'Waiting for the owner',
-  approved: 'Owner approved',
-  rejected: 'Owner rejected',
+const APPROVAL_KEYS: Record<string, Key> = {
+  pending: 'ap.pending',
+  approved: 'ap.approved',
+  rejected: 'ap.rejected',
 }
 
 type Tone = 'draft' | 'ok' | 'wait' | 'stop' | 'quiet'
-const STAMPS: Record<string, { label: string; tone: Tone }> = {
-  confirmed: { label: 'Confirmed', tone: 'ok' },
-  delivered: { label: 'Delivered', tone: 'ok' },
-  pending_approval: { label: 'Awaiting owner', tone: 'wait' },
-  rejected: { label: 'Rejected', tone: 'stop' },
-  delivery_failed: { label: 'Not delivered', tone: 'stop' },
-  undone: { label: 'Undone', tone: 'quiet' },
+export const STAMPS: Record<string, { key: Key; tone: Tone }> = {
+  confirmed: { key: 's.confirmed', tone: 'ok' },
+  delivered: { key: 's.delivered', tone: 'ok' },
+  pending_approval: { key: 's.pending', tone: 'wait' },
+  rejected: { key: 's.rejected', tone: 'stop' },
+  delivery_failed: { key: 's.notDelivered', tone: 'stop' },
+  undone: { key: 's.undone', tone: 'quiet' },
 }
 
 type Props = {
@@ -29,22 +31,23 @@ type Props = {
 }
 
 export default function DraftCard({ draft, approval, order, claim, onDismissClaim }: Props) {
+  const { t } = useI18n()
   const credit = draft.credit
   const over = credit !== null && credit.projected > credit.limit
   const used = credit && credit.limit > 0 ? Math.min(100, Math.round((credit.projected / credit.limit) * 100)) : 0
-  const stamp = order ? (STAMPS[order.status] ?? { label: order.status, tone: 'quiet' as Tone }) : null
+  const stamp = order ? (STAMPS[order.status] ?? null) : null
   return (
-    <article className="voucher" aria-label="Current order voucher">
+    <article className="voucher" aria-label={t('v.aria')}>
       {claim && (
         <div className="claim-flag" role="alert">
-          <strong>Not confirmed.</strong> {claim}
-          <button type="button" onClick={onDismissClaim}>Dismiss</button>
+          <strong>{t('claim.notConfirmed')}</strong> {claim}
+          <button type="button" onClick={onDismissClaim}>{t('claim.dismiss')}</button>
         </div>
       )}
       <header className="voucher-head">
         <div>
-          <h2>{draft.customerName ?? 'Retailer not chosen yet'}</h2>
-          <p className="voucher-meta">Order voucher · draft v{draft.version}</p>
+          <h2>{draft.customerName ?? t('v.noCustomer')}</h2>
+          <p className="voucher-meta">{t('v.meta', { n: draft.version })}</p>
         </div>
         <div
           className="stamp"
@@ -52,15 +55,15 @@ export default function DraftCard({ draft, approval, order, claim, onDismissClai
           data-tone={stamp ? stamp.tone : 'draft'}
           role="status"
         >
-          {stamp ? stamp.label : 'Draft'}
+          {order ? (stamp ? t(stamp.key) : order.status) : t('s.draft')}
           {order && <small>{order.id}</small>}
         </div>
       </header>
       <hr className="voucher-rule" />
       {draft.lines.length > 0 ? (
-        <table aria-label="Order lines">
+        <table aria-label={t('v.lines')}>
           <thead>
-            <tr><th scope="col">Item</th><th scope="col" className="amount">Qty</th><th scope="col" className="amount">Amount</th></tr>
+            <tr><th scope="col">{t('v.item')}</th><th scope="col" className="amount">{t('v.qty')}</th><th scope="col" className="amount">{t('v.amount')}</th></tr>
           </thead>
           <tbody>
             {draft.lines.map((line) => (
@@ -73,18 +76,18 @@ export default function DraftCard({ draft, approval, order, claim, onDismissClai
           </tbody>
         </table>
       ) : (
-        <p className="hint">No items yet. Say what the retailer wants.</p>
+        <p className="hint">{t('v.noItems')}</p>
       )}
       <hr className="voucher-rule" />
-      <p className="voucher-total"><span>Total</span><strong>{money.format(draft.total)}</strong></p>
+      <p className="voucher-total"><span>{t('v.total')}</span><strong>{money.format(draft.total)}</strong></p>
       {credit && (
         <div className="credit" data-over={over}>
-          Credit: {money.format(credit.projected)} of {money.format(credit.limit)} limit{over && ' (over the limit)'}
+          {t('v.credit', { used: money.format(credit.projected), limit: money.format(credit.limit) })}{over && t('v.over')}
           <div className="credit-bar" aria-hidden="true"><i style={{ '--w': `${used}%` } as React.CSSProperties} /></div>
         </div>
       )}
       {draft.issues.length > 0 && (
-        <ul className="draft-issues" aria-label="Checks">
+        <ul className="draft-issues" aria-label={t('v.checks')}>
           {draft.issues.map((issue) => (
             <li key={issue.code}><span className="tier" data-tier={issue.tier}>{issue.tier}</span> {issue.message}</li>
           ))}
@@ -92,7 +95,7 @@ export default function DraftCard({ draft, approval, order, claim, onDismissClai
       )}
       {approval && (
         <p className="draft-approval" data-status={approval.status} role="status">
-          {approval.id} · {APPROVAL_LABELS[approval.status] ?? approval.status}
+          {approval.id} · {APPROVAL_KEYS[approval.status] ? t(APPROVAL_KEYS[approval.status]) : approval.status}
         </p>
       )}
     </article>

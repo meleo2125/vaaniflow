@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react'
 import { Link, NavLink, Navigate, Outlet, Route, Routes } from 'react-router-dom'
+import { useI18n } from './i18n'
 import Rep from './routes/Rep'
 const Erp = lazy(() => import('./routes/Erp'))
 const Trace = lazy(() => import('./routes/Trace'))
@@ -8,6 +9,7 @@ const icon = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strok
 
 /** VaaniFlow's own frame: a rail on a desktop, a slim bar on a phone. The ERP has a separate frame. */
 function VaaniFlowShell() {
+  const { t } = useI18n()
   return (
     <div className="vf">
       <header className="vf-rail">
@@ -17,16 +19,16 @@ function VaaniFlowShell() {
         <nav className="vf-nav" aria-label="VaaniFlow">
           <NavLink to="/rep">
             <svg {...icon}><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>
-            <span>Rep</span>
+            <span>{t('nav.rep')}</span>
           </NavLink>
           <NavLink to="/trace">
             <svg {...icon}><path d="M4 6h16M4 12h10M4 18h13" /></svg>
-            <span>Trace</span>
+            <span>{t('nav.trace')}</span>
           </NavLink>
         </nav>
         <Link className="vf-erp" to="/erp" title="Open DistroOS, the ERP VaaniFlow writes to">
           <img src="/distroos-mark.svg" alt="" width="24" height="24" />
-          <span>ERP</span>
+          <span>{t('nav.erp')}</span>
         </Link>
       </header>
       <main className="vf-main"><Outlet /></main>
