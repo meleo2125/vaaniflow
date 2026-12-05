@@ -197,3 +197,24 @@ def test_answering_which_atta_with_a_size_finishes_the_line(answer: str) -> None
     )
     assert second.ok and not second.data.ambiguous, second
     assert [(line.sku_id, line.qty) for line in second.data.lines] == [("SKU-ATTA-20", 2)]
+
+
+@pytest.mark.parametrize("query", ["aata", "atta", "आटा", "ata"])
+def test_saying_atta_never_offers_tea_or_dal(query: str) -> None:
+    """Vowel folding made atta, tea and to the same word, so "which aata?" listed tea."""
+    engine, _ = make()
+    result = engine.find_sku(query)
+    assert result.code == "AMBIGUOUS"
+    assert {row.sku_id for row in result.data.matches} == {
+        "SKU-ATTA-5",
+        "SKU-ATTA-10",
+        "SKU-ATTA-20",
+    }
+
+
+@pytest.mark.parametrize("query", ["tea", "chai", "चाय"])
+def test_saying_tea_never_offers_atta(query: str) -> None:
+    engine, _ = make()
+    result = engine.find_sku(query)
+    assert result.ok and result.code == "OK", (query, result)
+    assert [row.sku_id for row in result.data.matches] == ["SKU-TEA-250"]

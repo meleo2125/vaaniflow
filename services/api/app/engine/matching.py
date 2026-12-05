@@ -146,7 +146,7 @@ def _rank(
     if not query:
         return []
     # With a size said, compare words by their vowel-keeping spelling: tea and atta must not meet.
-    query_form = _forms(pack, query, customer=customer, loose=bool(sizes))
+    query_form = _forms(pack, query, customer=customer, loose=not customer)
     joining = {_loose(word) for word in linking_words(pack)}
     honorifics = pack.lexicon.get("customers", {}).get("honorifics", []) if customer else []
     honorific_forms = {phonetic(word) for word in honorifics}
@@ -168,7 +168,7 @@ def _rank(
             if numbers and numbers.isdisjoint(sizes):
                 continue
         for words in spoken:
-            form = _forms(pack, words, customer=customer, loose=bool(sizes))
+            form = _forms(pack, words, customer=customer, loose=not customer)
             joined_honorific = (
                 len(form) > 1 and form[-1] in honorific_forms and query_form == ("".join(form),)
             )
