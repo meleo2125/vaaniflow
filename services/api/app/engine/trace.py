@@ -147,9 +147,16 @@ class TraceWriter:
 TRACE_TEXT_LIMIT = 1000  # a spoken turn is far shorter; this only bounds a runaway reply
 
 
-def conversation_detail(text: str, **extra: object) -> dict[str, object]:
+_PRIVATE = logging.getLogger("uvicorn.error")
+
+
+def conversation_detail(text: str, *, speaker: str = "", **extra: object) -> dict[str, object]:
     """Trace detail for one spoken or typed turn (D-81). The words go in only while
-    TRACE_CONVERSATION is true, because the demo rules let anyone read trace_events."""
+    TRACE_CONVERSATION is true, because the demo rules let anyone read trace_events.
+    With LOG_CONVERSATION true they go to the service log instead, which only people with
+    access to the project can read (D-96)."""
+    if os.getenv("LOG_CONVERSATION", "").lower() in {"1", "true"}:
+        _PRIVATE.info("Conversation [%s]: %s", speaker or "?", text[:TRACE_TEXT_LIMIT])
     detail: dict[str, object] = {"chars": len(text), **extra}
     if os.getenv("TRACE_CONVERSATION", "").lower() in {"1", "true"}:
         detail["text"] = text[:TRACE_TEXT_LIMIT]

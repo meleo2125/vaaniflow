@@ -212,7 +212,9 @@ class VoiceSession:
         self.engine.record_user_turn("", junk=True)
         if notify:
             await self.emit("transcript.agent", text=REASK, final=True)
-            self._trace("speak", "agent", "agent_text", 0, conversation_detail(REASK))
+            self._trace(
+                "speak", "agent", "agent_text", 0, conversation_detail(REASK, speaker="agent")
+            )
         await asyncio.to_thread(
             self.engine.emit_trace,
             self.engine.session_id,
@@ -309,7 +311,9 @@ class VoiceSession:
                 "system",
                 "transcript_final",
                 self._ms_since_speech_end(),
-                conversation_detail(text, speech_end_seen=self.speech_end_rx is not None),
+                conversation_detail(
+                    text, speaker="rep", speech_end_seen=self.speech_end_rx is not None
+                ),
             )
         await self.emit("state", value="thinking")
         async with self.engine_lock:
@@ -423,7 +427,9 @@ class VoiceSession:
         transcript = "".join(turn.output_parts).strip()
         if transcript:
             await self.emit("transcript.agent", text=transcript, final=True)
-            self._trace("speak", "agent", "agent_text", 0, conversation_detail(transcript))
+            self._trace(
+                "speak", "agent", "agent_text", 0, conversation_detail(transcript, speaker="agent")
+            )
             await self._check_claim(turn, transcript)
         draft = self.engine.draft
         if (

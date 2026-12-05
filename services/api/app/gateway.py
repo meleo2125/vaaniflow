@@ -145,7 +145,7 @@ class TypedSession:
             "agent_text",
             "ok",
             0,
-            conversation_detail(text),
+            conversation_detail(text, speaker="agent"),
         )
 
     async def _order_update(self, data: dict) -> None:
@@ -202,7 +202,7 @@ class TypedSession:
             "transcript_final",
             "ok",
             0,
-            conversation_detail(text),
+            conversation_detail(text, speaker="rep"),
         )
         await self.ws.send_json({"type": "state", "value": "thinking"})
         if is_yes:

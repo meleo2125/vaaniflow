@@ -170,3 +170,22 @@ def test_a_public_session_ends_at_its_time_limit_and_frees_its_place(
         message = ws.receive_json()
         assert message["type"] == "error" and "time limit" in message["message"]
     assert LIMITS._open == 0
+
+
+def test_the_words_go_to_the_private_log_only_when_asked(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    from app.engine.trace import conversation_detail
+
+    monkeypatch.delenv("TRACE_CONVERSATION", raising=False)
+    monkeypatch.delenv("LOG_CONVERSATION", raising=False)
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        detail = conversation_detail("Sharma ji 5 bag atta", speaker="rep")
+    assert detail == {"chars": 20} and "Sharma" not in caplog.text
+    monkeypatch.setenv("LOG_CONVERSATION", "true")
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        detail = conversation_detail("Sharma ji 5 bag atta", speaker="rep")
+    assert detail == {"chars": 20}  # still nothing public
+    assert "Conversation [rep]: Sharma ji 5 bag atta" in caplog.text
