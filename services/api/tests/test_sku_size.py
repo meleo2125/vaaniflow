@@ -171,3 +171,29 @@ def test_a_product_that_does_not_come_in_that_size_is_not_swapped_for_another(
     assert "SKU-ATTA-20" not in [row.sku_id for row in getattr(result.data, "matches", [])] or (
         result.code == "AMBIGUOUS"
     )
+
+
+@pytest.mark.parametrize("answer", ["20kg bag", "20 kg bag", "20 kilo wala", "bada wala 20 kg"])
+def test_answering_which_atta_with_a_size_finishes_the_line(answer: str) -> None:
+    """The agent asks "10, 20 or 5 kg?"; the rep's answer must settle it, not ask again."""
+    engine, _ = make()
+    engine.record_user_turn("")
+    first = engine.update_order(
+        {
+            "customer": {"query": "Sharma ji SV Road"},
+            "items": [{"sku": {"query": "atta"}, "qty": 2, "unit": "bag"}],
+        },
+        evidence=SpeechEvidence(
+            transcript="Sharma ji SV Road 2 bag atta", turn_id="t1", typed=True
+        ),
+    )
+    assert [row.options for row in first.data.ambiguous] == [
+        ["Atta 10 kg bag", "Atta 20 kg bag", "Atta 5 kg bag"]
+    ]
+    engine.record_user_turn("")
+    second = engine.update_order(
+        {"items": [{"sku": {"query": answer}, "qty": 2, "unit": "bag"}]},
+        evidence=SpeechEvidence(transcript=f"{answer} 2", turn_id="t2", typed=True),
+    )
+    assert second.ok and not second.data.ambiguous, second
+    assert [(line.sku_id, line.qty) for line in second.data.lines] == [("SKU-ATTA-20", 2)]
