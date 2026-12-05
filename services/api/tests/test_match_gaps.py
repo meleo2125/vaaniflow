@@ -323,3 +323,44 @@ def test_a_size_that_only_another_product_has_is_not_offered() -> None:
 def test_two_products_in_one_query_never_resolve_to_one_of_them(query: str) -> None:
     result = sku(query)
     assert result.code != "OK", (query, result)
+
+
+# ---- product names reps use that the catalog lacked (D-101) ------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("maggi", "SKU-MAGGI-12"),
+        ("Maggie", "SKU-MAGGI-12"),
+        ("मैगी", "SKU-MAGGI-12"),
+        ("arhar dal", "SKU-DAL-5"),
+        ("tur dal", "SKU-DAL-5"),
+        ("tuvar dal", "SKU-DAL-5"),
+        ("अरहर दाल", "SKU-DAL-5"),
+        ("तुअर दाल", "SKU-DAL-5"),
+        ("thuvaram paruppu", "SKU-DAL-5"),
+        ("துவரம் பருப்பு", "SKU-DAL-5"),
+        ("sunflower oil", "SKU-OIL-1"),
+        ("ennai", "SKU-OIL-1"),
+        ("எண்ணெய்", "SKU-OIL-1"),
+        ("parley", "SKU-PARLEG-12"),
+        ("arisi", "SKU-RICE-25"),
+        ("அரிசி", "SKU-RICE-25"),
+        ("uppu", "SKU-SALT-1"),
+        ("உப்பு", "SKU-SALT-1"),
+        ("soppu", "SKU-SOAP-4"),
+        ("சோப்பு", "SKU-SOAP-4"),
+        ("கோதுமை மாவு", "SKU-ATTA-10"),
+        ("டீ", "SKU-TEA-250"),
+        ("நூடுல்ஸ்", "SKU-MAGGI-12"),
+    ],
+)
+def test_names_reps_use_find_the_product(query: str, expected: str) -> None:
+    result = sku(query)
+    assert result.ok and result.data.matches[0].sku_id == expected, query
+
+
+@pytest.mark.parametrize("query", ["chana dal", "moong dal", "urad dal", "soya oil", "mustard oil"])
+def test_another_kind_of_dal_or_oil_is_not_the_catalog_one(query: str) -> None:
+    assert not sku(query).ok, query

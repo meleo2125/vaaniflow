@@ -595,3 +595,28 @@ def test_naming_a_line_with_an_ambiguous_word_keeps_its_product(rep: Rep, sku: d
         (PARLE, 10, "ok"),
     ]
     assert result.data.total == 12900
+
+
+@pytest.mark.parametrize(
+    ("said", "quantity"),
+    [
+        ("pachees bag das kilo atta", 25),
+        ("chaalis bag das kilo atta", 40),
+        ("saath bag das kilo atta", 60),
+        ("sattar bag das kilo atta", 70),
+        ("assi bag das kilo atta", 80),
+        ("nabbe bag das kilo atta", 90),
+        ("साठ बैग दस किलो आटा", 60),
+        ("सत्तर बैग दस किलो आटा", 70),
+        ("பத்து பை das kilo atta", 10),
+        ("இருபது bag das kilo atta", 20),
+    ],
+)
+def test_more_spoken_numbers_are_accepted_as_the_rep_s_quantity(
+    rep: "Rep", said: str, quantity: int
+) -> None:
+    result = rep.says(
+        f"Sharma ji {said}",
+        {"customer": {"query": "Sharma ji"}, "items": [item("10 kilo atta", quantity)]},
+    )
+    assert result.data.lines[0].qty == quantity and result.data.lines[0].status != "unbound_qty"

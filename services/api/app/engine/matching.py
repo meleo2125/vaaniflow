@@ -413,7 +413,7 @@ def rank_skus(
     if re.search(r"\d[.,]\d", query):
         return []  # no product is sold in a decimal size ("1.5 kg"); never round it to another
     words = split_size(tokens(query))
-    return _rank(
+    matches = _rank(
         pack,
         records,
         words,
@@ -422,6 +422,18 @@ def rank_skus(
         id_field=id_field,
         sizes=_asked_sizes(words),
     )
+    # A kind the catalog does not stock ("chana dal", "soya oil") must not fall back to the one
+    # it does ("dal", "oil"): a product is kept only if its own names include each kind asked.
+    kinds = {_loose(singular(word)) for word in _lexicon_words(pack, "skus", "variants")}
+    asked = {_loose(singular(word)) for word in words} & kinds
+    if not asked:
+        return matches
+    return [match for match in matches if asked <= _own_words(match.record)]
+
+
+def _own_words(record: Record) -> set[str]:
+    names = [str(record.get("name", "")), *map(str, record.get("aliases") or [])]
+    return {_loose(singular(word)) for name in names for word in tokens(name)}
 
 
 def spoken_alias(transcript: str, name: str, aliases: list[str]) -> str | None:

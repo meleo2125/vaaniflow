@@ -34,7 +34,7 @@ def lines(result) -> list[tuple[str | None, int | None]]:
         ("Tata salt 1 kg", "SKU-SALT-1"),
         ("Tata tea 250 g", "SKU-TEA-250"),
         ("basmati rice 25 kg", "SKU-RICE-25"),
-        ("arhar dal 5 kg", "SKU-DAL-5"),
+        ("Rajdhani dal 5 kg", "SKU-DAL-5"),
     ],
 )
 def test_words_the_catalog_does_not_know_make_the_agent_ask_not_give_up(
