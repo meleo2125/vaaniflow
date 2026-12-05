@@ -1,38 +1,39 @@
 /*
  * VaaniFlow design tokens. Every colour, size and duration in index.css comes from here.
- * Direction A, clean assistant: white and near-white surfaces, deep ink, one brand green, marigold for
- * "waiting" and red for "stop". Bold tight sans, hairline borders, no shadows, pill buttons.
+ * Direction: the order is a paper challan that gets stamped. Cool receipt-white sheet on a grey-green desk,
+ * navy ink, rubber-stamp indigo for actions and stamps, teal for "booked", turmeric for "waiting",
+ * brick for "stop". Square-ish corners, hairlines, no shadows except the paper lifting off the desk.
  */
 :root {
   /* Colour: surfaces */
-  --paper: #f6f7f9;
-  --surface: #ffffff;
-  --surface-2: #f3f5f7;
-  --line: #e3e6ea;
-  --line-strong: #cdd3da;
+  --paper: #e9ece7;
+  --surface: #fbfbf8;
+  --surface-2: #f2f4ef;
+  --line: #d6dacf;
+  --line-strong: #b4baab;
 
   /* Colour: ink */
-  --ink: #0b1220;
-  --ink-2: #475467;
-  --ink-3: #667085;
-  --on-ink: #f3f7f4;
+  --ink: #141a33;
+  --ink-2: #414863;
+  --ink-3: #596079;
+  --on-ink: #f6f7fb;
 
   /* Colour: brand and states (each state has a fill and a readable ink) */
-  --brand: #0b6b5c;
-  --brand-strong: #084f44;
-  --brand-tint: #e0f2ec;
-  --ok: #11553f;
-  --ok-tint: #dff2e8;
+  --brand: #2a3a9c;
+  --brand-strong: #1d2a75;
+  --brand-tint: #e3e7f8;
+  --ok: #0b5a52;
+  --ok-tint: #d8eeea;
   --wait: #6b4300;
-  --wait-tint: #fff1cf;
-  --marigold: #e8a317;
-  --stop: #b3261e;
-  --stop-tint: #fbe7e4;
+  --wait-tint: #fdebb8;
+  --marigold: #e0980d;
+  --stop: #a8281c;
+  --stop-tint: #f8e2dd;
   --info: #264f8c;
   --info-tint: #e6eefb;
 
   /* Type */
-  --font-sans: "Geist", "Noto Sans Devanagari", "Noto Sans Tamil", system-ui, sans-serif;
+  --font-sans: "Hanken Grotesk Variable", "Noto Sans Devanagari", "Noto Sans Tamil", system-ui, sans-serif;
   --font-serif: var(--font-sans);
   --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace;
   --text-xs: .75rem;
@@ -51,10 +52,10 @@
   --s5: 1.5rem;
   --s6: 2rem;
   --s7: 3rem;
-  --r-sm: .375rem;
-  --r-md: .75rem;
-  --r-lg: 1.25rem;
-  --lift: none;
+  --r-sm: .25rem;
+  --r-md: .375rem;
+  --r-lg: .5rem;
+  --lift: 0 1px 0 rgba(20,26,51,.06), 0 12px 24px -16px rgba(20,26,51,.35);
   --focus: 0 0 0 3px var(--surface), 0 0 0 5px var(--brand);
 
   /* Motion: only for something that just changed */

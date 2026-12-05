@@ -1,4 +1,6 @@
 import { money } from '../format'
+import JourneyStrip from './JourneyStrip'
+import type { Stage } from '../journey'
 import type { Draft } from '../draft'
 import { useI18n } from '../i18n'
 import type { Key } from '../i18n/strings'
@@ -27,10 +29,11 @@ type Props = {
   approval: Approval | null
   order: PlacedOrder | null
   claim: string
+  stages?: Stage[]
   onDismissClaim: () => void
 }
 
-export default function DraftCard({ draft, approval, order, claim, onDismissClaim }: Props) {
+export default function DraftCard({ draft, approval, order, claim, stages, onDismissClaim }: Props) {
   const { t } = useI18n()
   const credit = draft.credit
   const over = credit !== null && credit.projected > credit.limit
@@ -93,6 +96,7 @@ export default function DraftCard({ draft, approval, order, claim, onDismissClai
           ))}
         </ul>
       )}
+      {stages && <JourneyStrip stages={stages} />}
       {approval && (
         <p className="draft-approval" data-status={approval.status} role="status">
           {approval.id} · {APPROVAL_KEYS[approval.status] ? t(APPROVAL_KEYS[approval.status]) : approval.status}

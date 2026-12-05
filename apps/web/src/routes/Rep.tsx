@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, PointerEvent } from 'react'
 import { Link } from 'react-router-dom'
 import DraftCard, { STAMPS } from '../components/DraftCard'
-import JourneyStrip from '../components/JourneyStrip'
 import type { Approval, PlacedOrder } from '../components/DraftCard'
 import { parseDraft } from '../draft'
 import { LanguageSelect, useI18n } from '../i18n'
@@ -209,7 +208,6 @@ export default function Rep() {
       <div className="stage" data-empty={!live && !view}>
         {!live && (
           <div className="welcome" data-after-order={view !== null}>
-            <img src="/logo-mark.svg" alt="" width="72" height="72" />
             <h1>{t('welcome.title')}</h1>
             <p>{t('welcome.what')}</p>
             <p>{t('welcome.body')}</p>
@@ -225,18 +223,21 @@ export default function Rep() {
               <MicIcon /> {t('welcome.start')}
             </button>
             <button type="button" className="text-btn" onClick={() => void connect('typed')}>{t('welcome.type')}</button>
-            <label className="check">
-              <input type="checkbox" checked={holdToTalk} onChange={event => setHoldToTalk(event.target.checked)} />
-              {t('welcome.hold')}
-            </label>
-            <p className="hint">{t('welcome.headset')}</p>
+            <details className="options">
+              <summary>{t('welcome.options')}</summary>
+              <label className="check">
+                <input type="checkbox" checked={holdToTalk} onChange={event => setHoldToTalk(event.target.checked)} />
+                {t('welcome.hold')}
+              </label>
+              <p className="hint">{t('welcome.headset')}</p>
+            </details>
             <LanguageSelect />
             <p className="lang-note">{t('welcome.langNote')}</p>
             {problem && <p className="feedback" role="alert">{problem}</p>}
           </div>
         )}
         {view && (
-          <DraftCard draft={view} approval={approval} order={order} claim={claim} onDismissClaim={() => setClaim('')} />
+          <DraftCard draft={view} approval={approval} order={order} claim={claim} stages={progress.stages} onDismissClaim={() => setClaim('')} />
         )}
         {view && approval?.status === 'pending' && demoApproval && (
           <p className="hint">{t('approval.hint')} <Link to="/erp" target="_blank" rel="noreferrer">{t('approval.hintLink')}</Link>.</p>
@@ -263,7 +264,6 @@ export default function Rep() {
               <Link to={`/trace?session=${sessionId}`} target="_blank" rel="noreferrer">{t('side.trace')}</Link>
             </div>
           </div>
-          <JourneyStrip stages={progress.stages} title={t('journey.title')} compact />
           <ol className="chat" ref={chat} aria-label={t('side.messages')} aria-live="polite">
             {entries.length === 0 && <li className="chat-empty">{t('side.nothing')}</li>}
             {entries.map((entry, index) => (
