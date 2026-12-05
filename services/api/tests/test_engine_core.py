@@ -48,6 +48,14 @@ class FixtureErp:
     def get_delivery(self, order_id: str) -> Record | None:
         return self.documents["deliveries"].get(order_id)
 
+    def list_orders(self, limit: int) -> list[Record]:
+        newest = sorted(
+            ({**order, "order_id": key} for key, order in self.documents["orders"].items()),
+            key=lambda order: order["created_at"],
+            reverse=True,
+        )
+        return newest[:limit]
+
     def list_recent_orders(self, customer_id: str, since: datetime) -> list[Record]:
         return [
             {**order, "order_id": key}

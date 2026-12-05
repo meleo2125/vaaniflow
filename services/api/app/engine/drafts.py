@@ -19,6 +19,7 @@ from app.agent.evidence import is_affirmative, is_consent, is_undo_request
 from app.connectors.firestore import ErpConnector, Record
 from app.connectors.wa_text import Line, normalize_language, owner_request
 from app.engine import approvals
+from app.engine import query as data_query
 from app.engine.catalog import Customer, Sku
 from app.engine.claims import Claim, ClaimLedger
 from app.engine.commit import commit_order, idempotency_key
@@ -42,6 +43,8 @@ from app.tool_models import (
     CreditExposureData,
     CustomerInput,
     CustomerMatch,
+    DescribeData,
+    DescribeDataInput,
     DraftData,
     DraftOrderData,
     EditDraftLineInput,
@@ -57,6 +60,8 @@ from app.tool_models import (
     PendingApprovalRow,
     PendingApprovalsData,
     PendingRetailer,
+    QueryData,
+    QueryDataInput,
     ReadbackData,
     RecentOrdersData,
     RequestApprovalData,
@@ -981,6 +986,41 @@ class OrderEngine:
                 total_pending=len(pending),
             ),
         )
+
+    @_traced
+    def describe_data(self, proposal: dict[str, object] | None = None) -> ToolResult[DescribeData]:
+        """Read only: which things can be asked about with query_data, and their fields."""
+        try:
+            asked = DescribeDataInput.model_validate(proposal or {})
+            data = data_query.describe(asked.entity)
+        except ValidationError:
+            return _failure("INVALID_STATE", "Pass an entity name, or nothing for all of them.")
+        except data_query.QueryError as error:
+            return _failure("INVALID_STATE", error.message, error.hint)
+        return ToolSuccess[DescribeData](ok=True, code="OK", message="Fields read.", data=data)
+
+    @_traced
+    def query_data(self, proposal: dict[str, object] | None = None) -> ToolResult[QueryData]:
+        """Read only: one structured question over retailers, orders or products (D-94)."""
+        try:
+            asked = QueryDataInput.model_validate(proposal or {})
+            data = data_query.run(
+                asked, erp=self.erp, pack=self.pack, now=self.clock(), route=self.route
+            )
+        except ValidationError:
+            return _failure(
+                "INVALID_STATE",
+                "That request is malformed.",
+                "Call describe_data for the entities and fields, then send entity, where, "
+                "select, order_by, limit (1 to 10) as in the schema.",
+            )
+        except data_query.QueryError as error:
+            return _failure("INVALID_STATE", error.message, error.hint)
+        except (OverflowError, KeyError, TypeError, ValueError):
+            return _failure(
+                "INVALID_STATE", "That question could not be answered from the records."
+            )
+        return ToolSuccess[QueryData](ok=True, code="OK", message=f"{data.total} found.", data=data)
 
     @_traced
     def stock_check(self, query: str) -> ToolResult[StockCheckData]:

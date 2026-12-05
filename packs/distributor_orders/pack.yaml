@@ -156,6 +156,8 @@ ui:
 # The model answers questions with these read-only tools; only update_order, request_approval,
 # confirm_order and undo_order can change a record, and only through the engine.
 read_tools: [list_customers, area_pending, stock_check, recent_orders]
+# With DATA_TOOLS=on (D-94) these two replace read_tools. Off by default.
+data_tools: [describe_data, query_data]
 # Tools served over MCP (docs/MCP_ARCHITECTURE.md). read: no effect. draft: only the session's
 # draft. gated: writes through the engine and is served only to a host that supplies a gate.
 access:

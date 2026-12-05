@@ -58,6 +58,62 @@ class AreaPendingInput(ToolInput):
     area: Annotated[str, Field(min_length=1, max_length=60)]
 
 
+class DescribeDataInput(ToolInput):
+    entity: str | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+
+
+def _spoken_text(value: object) -> object:
+    """A model may send 5 or true for a value the schema calls text; keep it as text."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    return value
+
+
+class DataFilter(ToolInput):
+    field: str
+    op: Literal["eq", "ne", "in", "gt", "gte", "lt", "lte", "contains", "like"]
+    value: str | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+    values: list[str] | SkipJsonSchema[None] = Field(
+        default=None, max_length=10, exclude_if=_is_none
+    )
+
+    @field_validator("value", mode="before")
+    @classmethod
+    def value_as_text(cls, value: object) -> object:
+        return _spoken_text(value)
+
+    @field_validator("values", mode="before")
+    @classmethod
+    def values_as_text(cls, value: object) -> object:
+        return [_spoken_text(item) for item in value] if isinstance(value, list) else value
+
+
+class DataOrder(ToolInput):
+    field: str
+    dir: Literal["asc", "desc"] = "asc"
+
+
+class DataAggregate(ToolInput):
+    fn: Literal["count", "sum", "min", "max", "avg"]
+    field: str | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+    name: str | SkipJsonSchema[None] = Field(
+        default=None, pattern=r"^[a-z][a-z0-9_]{0,29}$", exclude_if=_is_none
+    )
+
+
+class QueryDataInput(ToolInput):
+    entity: str
+    where: Annotated[list[DataFilter], Field(max_length=6)] = Field(default_factory=list)
+    select: Annotated[list[str], Field(max_length=12)] = Field(default_factory=list)
+    order_by: Annotated[list[DataOrder], Field(max_length=3)] = Field(default_factory=list)
+    limit: Annotated[int, Field(ge=1, le=LIST_PAGE_MAX)] = LIST_PAGE_DEFAULT
+    offset: NonNegativeInt = 0
+    group_by: str | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+    aggregate: Annotated[list[DataAggregate], Field(max_length=4)] = Field(default_factory=list)
+
+
 class CustomerInput(ToolInput):
     customer_id: str
 
@@ -294,6 +350,23 @@ class AreaPendingData(ToolData):
     total_pending: int
 
 
+class DescribeData(ToolData):
+    entities: list[dict[str, object]]
+    restricted: str
+
+
+class QueryData(ToolData):
+    entity: str
+    rows: list[dict[str, object]]
+    total: int
+    has_more: bool
+    ambiguous: bool
+    groups: list[dict[str, object]] | SkipJsonSchema[None] = Field(
+        default=None, exclude_if=_is_none
+    )
+    note: str | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+
+
 class StockRow(ToolModel):
     sku_id: str
     name: str
@@ -477,6 +550,8 @@ TOOL_MODELS: dict[str, tuple[type[ToolInput], object]] = {
     "find_sku": (QueryInput, ToolResult[FindSkuData]),
     "list_customers": (ListCustomersInput, ToolResult[ListCustomersData]),
     "area_pending": (AreaPendingInput, ToolResult[AreaPendingData]),
+    "describe_data": (DescribeDataInput, ToolResult[DescribeData]),
+    "query_data": (QueryDataInput, ToolResult[QueryData]),
     "stock_check": (QueryInput, ToolResult[StockCheckData]),
     "recent_orders": (QueryInput, ToolResult[RecentOrdersData]),
     "draft_order": (DraftOrderInput, ToolResult[DraftOrderData]),

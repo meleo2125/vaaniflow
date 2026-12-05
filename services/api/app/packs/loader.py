@@ -98,6 +98,8 @@ class ActionPack(PackModel):
     prompt_fragments: dict[str, str]
     # Read-only tools the model may call to answer questions (D-78), named in the contract.
     read_tools: list[str] = Field(default_factory=list)
+    # Read tools that stand in for `read_tools` when DATA_TOOLS is on (D-94), named in the contract.
+    data_tools: list[str] = Field(default_factory=list)
     # Tools served over MCP, by access class (docs/MCP_ARCHITECTURE.md): read changes nothing,
     # draft only changes the session's draft, gated writes through the engine behind a host gate.
     access: dict[str, Literal["read", "draft", "gated"]] = Field(default_factory=dict)
@@ -131,6 +133,10 @@ def load_pack(pack_id: str) -> ActionPack:
     pack = ActionPack.model_validate({**raw, "tools": tools})
     if set(pack.read_tools) - tools.keys():
         raise ValueError(f"read_tools not declared in the contract for pack: {pack_id}")
+    if set(pack.data_tools) - tools.keys() or any(
+        REQUIRED_ACCESS.get(name) != "read" for name in pack.data_tools
+    ):
+        raise ValueError(f"data_tools must be declared read tools for pack: {pack_id}")
     check_access(pack)
     return pack
 

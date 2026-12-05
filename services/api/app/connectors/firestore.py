@@ -16,6 +16,7 @@ class ErpConnector(Protocol):
     def list_skus(self) -> list[Record]: ...
     def get_order(self, order_id: str) -> Record | None: ...
     def list_recent_orders(self, customer_id: str, since: datetime) -> list[Record]: ...
+    def list_orders(self, limit: int) -> list[Record]: ...
     def get_delivery(self, order_id: str) -> Record | None: ...
     def list_pending_approvals(self) -> list[Record]: ...
 
@@ -47,6 +48,15 @@ class FirestoreConnector:
             .order_by("created_at", direction="DESCENDING")
         )
         return [self._record(order, "order_id") for order in orders.stream()]
+
+    def list_orders(self, limit: int) -> list[Record]:
+        """The newest orders, newest first, never more than `limit`."""
+        newest = (
+            self._client.collection("orders")
+            .order_by("created_at", direction="DESCENDING")
+            .limit(limit)
+        )
+        return [self._record(order, "order_id") for order in newest.stream()]
 
     def get_delivery(self, order_id: str) -> Record | None:
         return self._get("deliveries", order_id, "order_id")

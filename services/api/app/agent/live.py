@@ -33,11 +33,18 @@ def order_tool() -> str:
     return tool if tool in ("legacy", "mcp") else "slate"
 
 
+def data_tools_on() -> bool:
+    """D-94: the two general data tools instead of the four narrow read tools. Off by default."""
+    return os.getenv("DATA_TOOLS", "").lower() in ("on", "1", "true")
+
+
 def model_tools(pack: ActionPack) -> frozenset[str]:
     """The order tools plus the read-only tools the pack lists."""
     if order_tool() == "mcp":
         return frozenset(pack.access)
     base = LEGACY_TOOLS if order_tool() == "legacy" else SLATE_TOOLS
+    if data_tools_on() and pack.data_tools:
+        return base | frozenset(pack.data_tools)
     return base | frozenset(pack.read_tools)
 
 
