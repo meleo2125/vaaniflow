@@ -1,0 +1,103 @@
+/*
+ * DistroOS: a separate product from VaaniFlow, so it has its own tokens, type and density.
+ * The shared classes (panel, table, btn, pill, bar) pick these up through the variables below.
+ */
+.erp-app {
+  --paper: #eff1f5;
+  --surface: #ffffff;
+  --surface-2: #f5f7fa;
+  --line: #dde2ea;
+  --line-strong: #bcc5d3;
+  --ink: #1a2332;
+  --ink-2: #455166;
+  --ink-3: #6b778b;
+  --brand: #243f8f;
+  --brand-strong: #182c69;
+  --brand-tint: #e3eafb;
+  --font-sans: system-ui, "Segoe UI", Roboto, "Noto Sans Devanagari", sans-serif;
+  --font-serif: system-ui, "Segoe UI", Roboto, sans-serif;
+  --r-sm: .1875rem;
+  --r-md: .25rem;
+  --r-lg: .375rem;
+  --lift: none;
+  --focus: 0 0 0 2px var(--surface), 0 0 0 4px var(--brand);
+  font-family: var(--font-sans);
+  font-size: .875rem;
+  display: grid;
+  grid-template-columns: 14.5rem minmax(0, 1fr);
+  min-height: 100vh;
+  background: var(--paper);
+  color: var(--ink);
+}
+.erp-side {
+  position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: var(--s5);
+  padding: var(--s4); background: #fff; border-right: 1px solid var(--line);
+}
+.erp-logo { display: flex; align-items: center; gap: var(--s3); }
+.erp-logo img { display: block; width: 2rem; height: 2rem; }
+.erp-logo strong { display: block; font-size: 1.0625rem; letter-spacing: -.01em; }
+.erp-logo small { color: var(--ink-3); font-size: var(--text-xs); }
+.erp-nav { display: grid; gap: 2px; }
+.erp-nav a {
+  display: flex; align-items: center; justify-content: space-between; padding: .5rem .75rem;
+  border-radius: var(--r-md); color: var(--ink-2); font-weight: 600;
+}
+.erp-nav a:hover { background: var(--surface-2); color: var(--ink); }
+.erp-nav a:focus-visible { box-shadow: var(--focus); }
+.erp-count { min-width: 1.25rem; padding: 0 .375rem; border-radius: 99px; background: var(--marigold); color: #3a2600; font-size: var(--text-xs); text-align: center; line-height: 1.25rem; }
+.erp-connected { margin-top: auto; padding: var(--s3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); display: grid; gap: var(--s1); }
+.erp-connected small { color: var(--ink-3); font-size: var(--text-xs); }
+.erp-connected p { color: var(--ink-2); font-size: var(--text-xs); }
+.erp-connected a { color: var(--brand); font-weight: 650; font-size: var(--text-xs); text-decoration: underline; text-underline-offset: 3px; }
+.erp-body { min-width: 0; }
+.erp-top { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: 3rem; padding: 0 var(--s5); background: #fff; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+.erp-crumb { color: var(--ink-2); font-weight: 600; }
+.erp-crumb span { color: var(--ink-3); margin-inline: .25rem; }
+.erp-content { padding: var(--s5); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); max-width: 78rem; }
+.erp-app .notice { padding: var(--s4); }
+.erp-app h2 { font-size: 1rem; }
+.erp-app .page-heading { margin-bottom: var(--s2); }
+.erp-section { margin: 0; scroll-margin-top: 4rem; }
+
+.erp-app table { font-size: .8125rem; min-width: 0; }
+.erp-app th, .erp-app td { padding: .5rem .875rem; }
+.erp-app thead th { background: #e9edf3; color: var(--ink-2); text-transform: none; letter-spacing: 0; font-size: .75rem; border-bottom: 1px solid var(--line-strong); }
+.erp-app tbody tr:nth-child(even) { background: #fafbfd; }
+.erp-app tbody tr:hover { background: var(--brand-tint); }
+.erp-app .panel { border-radius: var(--r-lg); }
+.erp-app .btn { min-height: 2rem; padding: .25rem .75rem; border-radius: var(--r-md); font-size: .8125rem; }
+.erp-app .field input { min-height: 2.25rem; border-radius: var(--r-md); }
+
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s3); margin: 0; }
+.kpi { padding: var(--s3) var(--s4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); border-top: 3px solid var(--brand); display: grid; gap: 2px; }
+.kpi dt { color: var(--ink-2); font-size: .75rem; font-weight: 650; }
+.kpi dd { margin: 0; font-size: 1.625rem; font-weight: 700; line-height: 1.2; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.kpi small { color: var(--ink-3); font-size: var(--text-xs); }
+.kpi[data-wait="true"] { border-top-color: var(--marigold); background: var(--wait-tint); }
+.kpi[data-wait="true"] dd { color: var(--wait); }
+.kpi[data-alert="true"] { border-top-color: var(--stop); background: var(--stop-tint); }
+.kpi[data-alert="true"] dd { color: var(--stop); }
+
+.queue { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s2); }
+.approval { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3) var(--s5); padding: var(--s3) var(--s4); background: var(--surface); border: 1px solid #ecd08a; border-left: 4px solid var(--marigold); border-radius: var(--r-md); }
+.approval p { color: var(--ink-2); font-size: .8125rem; }
+.decision { display: flex; gap: var(--s2); }
+.owner-token { max-width: 22rem; margin-top: var(--s3); }
+.erp-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s5); align-items: start; }
+
+@media (max-width: 64rem) {
+  .erp-cols { grid-template-columns: minmax(0, 1fr); }
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 48rem) {
+  .erp-app { display: block; }
+  .erp-body { overflow-x: hidden; }
+  .erp-side { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); padding: var(--s2) var(--s3); border-right: 0; border-bottom: 1px solid var(--line); }
+  .erp-nav { display: flex; flex-wrap: wrap; }
+  .erp-connected { display: none; }
+  .erp-top { display: none; }
+  .erp-content { padding: var(--s3); }
+  .erp-section { scroll-margin-top: .5rem; }
+  .erp-app .table-scroll { overflow-x: auto; }
+  .erp-app table { min-width: 30rem; }
+}

@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, PointerEvent } from 'react'
 import { Link } from 'react-router-dom'
 import DraftCard from '../components/DraftCard'
-import type { Approval } from '../components/DraftCard'
+import type { Approval, PlacedOrder } from '../components/DraftCard'
 import { parseDraft } from '../draft'
+import { connectTarget } from '../session'
 import type { Draft } from '../draft'
 import { VoiceClient } from '../voice/client'
 
@@ -18,7 +19,6 @@ export default function Rep() {
   const voice = useRef<VoiceClient | null>(null)
   const [phase, setPhase] = useState<Phase>('disconnected')
   const [mode, setMode] = useState<Mode>('typed')
-  const [token, setToken] = useState('')
   const [holdToTalk, setHoldToTalk] = useState(false)
   const [voiceStatus, setVoiceStatus] = useState('')
   const [pressed, setPressed] = useState(false)
@@ -30,6 +30,7 @@ export default function Rep() {
   const [view, setView] = useState<Draft | null>(null)
   const [approval, setApproval] = useState<Approval | null>(null)
   const [claim, setClaim] = useState('')
+  const [order, setOrder] = useState<PlacedOrder | null>(null)
 
   useEffect(() => () => {
     const ws = connection.current
@@ -40,7 +41,7 @@ export default function Rep() {
   }, [])
 
   async function connect(next: Mode) {
-    if (connection.current || !token.trim()) return
+    if (connection.current) return
     setError('')
     let client: VoiceClient | null = null
     if (next === 'voice') {
@@ -52,25 +53,26 @@ export default function Rep() {
       }
     }
     const id = crypto.randomUUID()
-    const url = new URL('/ws/rep', window.location.href)
+    const target = connectTarget(import.meta.env.VITE_DEMO_TOKEN)
+    const url = new URL(target.path, window.location.href)
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
     url.search = new URLSearchParams({ session_id: id, rep_id: REP, pack: PACK }).toString()
     let ws: WebSocket
     try {
-      ws = new WebSocket(url, ['vaaniflow', `vaaniflow.${token.trim()}`])
+      ws = new WebSocket(url, target.protocols)
     } catch {
       void client?.stop()
-      setError('The demo token contains characters that cannot be sent.')
+      setError('Couldn’t open the connection from this page.')
       return
     }
     client?.attach(ws)
     connection.current = ws
     voice.current = client
-    setToken('')
     setEntries([])
     setSessionId(id)
     setView(null)
     setApproval(null)
+    setOrder(null)
     setClaim('')
     setFirstAudio(null)
     setPressed(false)
@@ -108,13 +110,14 @@ export default function Rep() {
         const speaker = message.type === 'transcript.user' ? 'You' : 'VaaniFlow'
         setEntries(current => [...current, { speaker, text: message.text }])
       } else if (message.type === 'order.update') {
+        setOrder({ id: message.order_id, status: message.status })
         setEntries(current => [...current, {
           speaker: 'Order', text: `${message.order_id} · ${message.status}`,
         }])
       }
     }
     ws.onerror = () => {
-      if (connection.current === ws) setError('Couldn’t connect. Check the demo token and the API.')
+      if (connection.current === ws) setError('Couldn’t connect. Check that the API is running and that demo access is set up for this device.')
     }
     ws.onclose = () => {
       if (connection.current !== ws) return
@@ -157,21 +160,34 @@ export default function Rep() {
     if (!event.repeat) hold(down)
   }
 
+  const chat = useRef<HTMLOListElement | null>(null)
+  useEffect(() => { chat.current?.scrollTo({ top: chat.current.scrollHeight }) }, [entries])
+
   const live = phase !== 'disconnected'
   return (
-    <section aria-labelledby="rep-title">
-      <div className="page-heading">
-        <h1 id="rep-title">Field sales</h1>
-        {live && (
-          <div className="rep-actions">
-            <Link to={`/trace?session=${sessionId}`} target="_blank" rel="noreferrer">Open trace</Link>
-            <button className="rep-stop" onClick={disconnect}>End session</button>
+    <section className="desk" data-live={live} aria-label="Order desk">
+      <div className="stage" data-empty={!live && !view}>
+        {!live && !view && (
+          <div className="welcome">
+            <img src="/logo-mark.svg" alt="" width="72" height="72" />
+            <h1>Take an order by voice</h1>
+            <p>Say what the retailer wants. VaaniFlow builds the voucher, checks credit and stock, and asks the owner only when it has to.</p>
+            <div className="welcome-actions">
+              <button type="button" className="btn primary large" onClick={() => void connect('voice')}>
+                <MicIcon /> Start voice session
+              </button>
+              <button type="button" className="btn large" onClick={() => void connect('typed')}>Type instead</button>
+            </div>
+            <label className="check">
+              <input type="checkbox" checked={holdToTalk} onChange={event => setHoldToTalk(event.target.checked)} />
+              Hold-to-talk (for a noisy room)
+            </label>
+            <p className="hint">Voice works best with a headset.</p>
+            {error && <p className="feedback" role="alert">{error}</p>}
           </div>
         )}
-      </div>
-      <div className="panel rep-panel">
         {view && (
-          <DraftCard draft={view} approval={approval} claim={claim} onDismissClaim={() => setClaim('')} />
+          <DraftCard draft={view} approval={approval} order={order} claim={claim} onDismissClaim={() => setClaim('')} />
         )}
         {!view && claim && (
           <p className="claim-flag" role="alert">
@@ -179,67 +195,80 @@ export default function Rep() {
             <button type="button" onClick={() => setClaim('')}>Dismiss</button>
           </p>
         )}
-        {entries.length > 0 && (
-          <ol className="rep-conversation" aria-label="Conversation" aria-live="polite">
-            {entries.map((entry, index) => (
-              <li key={index}><strong>{entry.speaker}</strong><p>{entry.text}</p></li>
-            ))}
-          </ol>
-        )}
-        {!live && (
-          <form className="rep-form" onSubmit={(event) => { event.preventDefault(); void connect('typed') }}>
-            <label htmlFor="rep-token">Demo access token</label>
-            <div>
-              <input id="rep-token" type="password" autoComplete="off" required value={token}
-                onChange={event => setToken(event.target.value)} />
-              <button type="button" className="rep-voice" disabled={!token.trim()} onClick={() => void connect('voice')}>
-                Start voice session
-              </button>
-              <button type="submit" className="rep-typed">Start typed session</button>
-            </div>
-            <label className="rep-option">
-              <input type="checkbox" checked={holdToTalk} onChange={event => setHoldToTalk(event.target.checked)} />
-              Hold-to-talk (for a noisy room)
-            </label>
-            <p className="rep-hint">Voice works best with a headset.</p>
-          </form>
-        )}
-        {live && mode === 'typed' && (
-          <form className="rep-form" onSubmit={send}>
-            <label htmlFor="rep-message">Type an order or a reply</label>
-            <div>
-              <input id="rep-message" value={draft} placeholder="Sharma ji 5 bag 10 kilo atta"
-                onChange={event => setDraft(event.target.value)} disabled={phase !== 'ready'} />
-              <button type="submit" disabled={phase !== 'ready' || !draft.trim()}>Send</button>
-            </div>
-          </form>
-        )}
-        {live && mode === 'voice' && (
-          <div className="rep-voice-panel">
-            <p className="voice-status" role="status" data-hearing={voiceStatus === 'Hearing you'}>{voiceStatus}</p>
-            {holdToTalk && phase !== 'connecting' && (
-              <button type="button" className="rep-talk" aria-pressed={pressed}
-                onPointerDown={(event: PointerEvent<HTMLButtonElement>) => {
-                  if (event.button !== 0) return
-                  event.currentTarget.setPointerCapture(event.pointerId)
-                  hold(true)
-                }}
-                onPointerUp={() => hold(false)}
-                onPointerCancel={() => hold(false)}
-                onLostPointerCapture={() => hold(false)}
-                onBlur={() => hold(false)}
-                onKeyDown={(event) => holdKey(event, true)}
-                onKeyUp={(event) => holdKey(event, false)}>
-                Hold to talk
-              </button>
-            )}
-            {firstAudio !== null && <p className="rep-hint">Last reply: first audio {firstAudio} ms after you stopped.</p>}
+        {!view && live && (
+          <div className="voucher-empty">
+            <strong>Waiting for the first item</strong>
+            <p>The voucher fills in as the rep speaks.</p>
           </div>
         )}
-        {phase === 'connecting' && <p className="rep-feedback" role="status">Connecting…</p>}
-        {phase === 'thinking' && mode === 'typed' && <p className="rep-feedback" role="status">Waiting for a reply…</p>}
-        {error && <p className="rep-feedback" role="alert">{error}</p>}
       </div>
+
+      {live && (
+        <aside className="side" aria-label="Conversation">
+          <div className="side-head">
+            <h2>Conversation</h2>
+            <div className="rep-actions">
+              <Link to={`/trace?session=${sessionId}`} target="_blank" rel="noreferrer">Open trace</Link>
+              <button className="btn" onClick={disconnect}>End session</button>
+            </div>
+          </div>
+          <ol className="chat" ref={chat} aria-label="Messages" aria-live="polite">
+            {entries.length === 0 && <li className="chat-empty">Nothing said yet.</li>}
+            {entries.map((entry, index) => (
+              <li key={index} data-speaker={entry.speaker}><span>{entry.speaker}</span>{entry.text}</li>
+            ))}
+          </ol>
+          <div className="dock">
+            {mode === 'voice' ? (
+              <div className="voice-panel">
+                {holdToTalk && phase !== 'connecting' ? (
+                  <button type="button" className="mic talk" aria-pressed={pressed}
+                    onPointerDown={(event: PointerEvent<HTMLButtonElement>) => {
+                      if (event.button !== 0) return
+                      event.currentTarget.setPointerCapture(event.pointerId)
+                      hold(true)
+                    }}
+                    onPointerUp={() => hold(false)}
+                    onPointerCancel={() => hold(false)}
+                    onLostPointerCapture={() => hold(false)}
+                    onBlur={() => hold(false)}
+                    onKeyDown={(event) => holdKey(event, true)}
+                    onKeyUp={(event) => holdKey(event, false)}>
+                    <MicIcon /> Hold to talk
+                  </button>
+                ) : (
+                  <div className="mic" data-hearing={voiceStatus === 'Hearing you'} aria-hidden="true"><MicIcon /></div>
+                )}
+                <p className="voice-status" role="status">{voiceStatus}</p>
+                {firstAudio !== null && <p className="hint">First audio {firstAudio} ms after you stopped.</p>}
+              </div>
+            ) : (
+              <form onSubmit={send}>
+                <div className="field">
+                  <label htmlFor="rep-message">Type an order or a reply</label>
+                  <div className="message-form">
+                    <input id="rep-message" value={draft} placeholder="Sharma ji 5 bag 10 kilo atta"
+                      onChange={event => setDraft(event.target.value)} disabled={phase !== 'ready'} />
+                    <button type="submit" className="btn primary" disabled={phase !== 'ready' || !draft.trim()}>Send</button>
+                  </div>
+                </div>
+              </form>
+            )}
+            {phase === 'connecting' && <p className="feedback" role="status">Connecting…</p>}
+            {phase === 'thinking' && mode === 'typed' && <p className="feedback" role="status">Waiting for a reply…</p>}
+            {error && <p className="feedback" role="alert">{error}</p>}
+          </div>
+        </aside>
+      )}
     </section>
+  )
+}
+
+function MicIcon() {
+  return (
+    <svg className="mic-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="9" y="3" width="6" height="11" rx="3" />
+      <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+    </svg>
   )
 }
