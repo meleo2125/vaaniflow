@@ -87,7 +87,8 @@ def test_the_model_id_is_accepted_when_the_rep_words_point_at_it() -> None:
     assert lines(result) == [("SKU-ATTA-20", 2)]
 
 
-def test_the_model_id_is_accepted_when_the_catalog_has_no_word_for_a_brand() -> None:
+def test_a_brand_word_the_catalog_lacks_is_asked_about_not_accepted() -> None:
+    """The engine cannot tell "Tata" (a brand) from "mustard" (another product): it asks."""
     r = rep()
     result = r.says(
         "Sharma ji SV Road Tata salt 1 kg 3 bag",
@@ -98,7 +99,8 @@ def test_the_model_id_is_accepted_when_the_catalog_has_no_word_for_a_brand() -> 
             ],
         },
     )
-    assert lines(result) == [("SKU-SALT-1", 3)]
+    assert lines(result)[0][0] is None
+    assert result.data.ambiguous and result.data.ambiguous[0].options == ["Salt 1 kg (25 pack bag)"]
 
 
 def test_an_id_the_words_do_not_point_at_is_not_accepted() -> None:
@@ -164,3 +166,73 @@ def test_a_retailer_id_with_a_shop_word_the_retailer_lacks_is_still_asked_about(
     )
     assert result.data.customer is None or result.data.customer.customer_id != "C-003"
     assert result.data.ambiguous
+
+
+def order_with(heard: str, sku_id: str, transcript: str | None = None):
+    r = rep()
+    unit = "bag" if sku_id.startswith(("SKU-ATTA", "SKU-RICE", "SKU-DAL", "SKU-SALT")) else "case"
+    return r.says(
+        f"Sharma ji SV Road {transcript or heard} 2 {unit}",
+        {
+            "customer": {"query": "Sharma ji SV Road"},
+            "items": [{"sku": {"id": sku_id, "heard": heard}, "qty": 2, "unit": unit}],
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("sku_id", "heard"),
+    [
+        ("SKU-OIL-1", "mustard oil"),
+        ("SKU-OIL-1", "sarson tel"),
+        ("SKU-OIL-1", "olive oil"),
+        ("SKU-OIL-1", "Fortune sunflower oil"),
+        ("SKU-MAGGI-12", "Yippee noodles"),
+        ("SKU-SOAP-4", "Dettol soap"),
+        ("SKU-SOAP-4", "soap powder"),
+        ("SKU-PARLEG-12", "Britannia parle"),
+        ("SKU-DAL-5", "chana dal"),
+        ("SKU-DAL-5", "moong dal"),
+    ],
+)
+def test_a_word_that_names_another_product_is_never_accepted_with_the_model_id(
+    sku_id: str, heard: str
+) -> None:
+    result = order_with(heard, sku_id)
+    assert lines(result)[0][0] is None, (heard, result)
+
+
+@pytest.mark.parametrize(
+    ("sku_id", "heard"),
+    [
+        ("SKU-DAL-5", "dal tea"),
+        ("SKU-DAL-5", "dal noodles"),
+        ("SKU-DAL-5", "dal salt"),
+        ("SKU-TEA-250", "chai salt"),
+        ("SKU-PARLEG-12", "parle oil"),
+        ("SKU-DAL-5", "maggi dal"),
+        ("SKU-ATTA-10", "atta 10 kg aur dhal"),
+        ("SKU-ATTA-10", "atta 10 kg aur chawl"),
+    ],
+)
+def test_two_products_in_one_heard_text_are_never_accepted_as_one(sku_id: str, heard: str) -> None:
+    result = order_with(heard, sku_id)
+    assert lines(result)[0][0] is None, (heard, result)
+
+
+@pytest.mark.parametrize(
+    ("sku_id", "heard"),
+    [
+        ("SKU-ATTA-20", "20 kilo atta chahiye"),
+        ("SKU-ATTA-20", "mujhe 20 kilo atta"),
+        ("SKU-ATTA-20", "20 kilo atta please"),
+        ("SKU-ATTA-20", "20 kilo atta bhaiya"),
+        ("SKU-ATTA-10", "atta 10 kg chahiye"),
+        ("SKU-TEA-250", "250 g chai chahiye"),
+        ("SKU-OIL-1", "1 L chahiye"),
+    ],
+)
+def test_filler_words_alone_do_not_stop_the_model_id_standing(sku_id: str, heard: str) -> None:
+    result = order_with(heard, sku_id)
+    assert lines(result) == [(sku_id, 2)], (heard, result)
+    assert not result.data.ambiguous

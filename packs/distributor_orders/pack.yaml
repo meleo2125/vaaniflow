@@ -43,6 +43,9 @@ lexicon:
   skus:
     # Packaging words in product names ("12 packs", "12 pouch case"): they never carry a match alone.
     packaging: [pack, packs, pouch, pouches]
+    # Request words that name nothing ("20 kilo atta chahiye"). Any other word the catalog does not
+    # know could be another product ("mustard oil"), so the model's id is not taken on trust then.
+    filler: [chahiye, chahie, chaahiye, chaiye, please, pls, plz, bhaiya, bhaiyya, mujhe, hamein, humein, dena, dijiye, de, do, aur, bhi, wala, wali, wale, "चाहिए", "प्लीज़", "मुझे", "दीजिए", "भैया"]
   units:
     bag:    [bag, bori, bora, thaila, "बैग", "बोरी", "பை"]
     case:   [case, peti, carton, box, dabba, "पेटी", "केस"]

@@ -185,6 +185,35 @@ def _generic_forms(pack: ActionPack, *, customer: bool) -> tuple[set[str], set[s
     )
 
 
+def _catalog_forms(pack: ActionPack, records: list[Record]) -> set[str]:
+    """Every word any product's name or alias uses, in the vowel-keeping spelling."""
+    return {
+        word
+        for record in records
+        for alias in [record["name"], *record["aliases"]]  # type: ignore[union-attr]
+        for word in _forms(pack, split_size(tokens(alias)), customer=False, loose=True)
+    }
+
+
+def unknown_words(pack: ActionPack, records: list[Record], query: str) -> list[str]:
+    """The words of a product query that nothing in the catalog uses and that are not a count,
+    a unit or a joining word ("chahiye", "Tata", "mustard"): said words, as the rep said them."""
+    words = split_size(tokens(query))
+    forms = _forms(pack, words, customer=False, loose=True)
+    ignored, _ = _generic_forms(pack, customer=False)
+    known = _catalog_forms(pack, records)
+    return [
+        word
+        for word, form in zip(words, forms, strict=True)
+        if form not in known and form not in ignored and not form.isdigit()
+    ]
+
+
+def filler_words(pack: ActionPack) -> set[str]:
+    """Words that only make a request polite ("chahiye", "please"); see `lexicon.skus.filler`."""
+    return set(_lexicon_words(pack, "skus", "filler"))
+
+
 def _rank(
     pack: ActionPack,
     records: list[Record],
@@ -223,12 +252,7 @@ def _rank(
         # Words nothing in the catalog knows ("chahiye", "Tata") are set aside for products: they
         # are filler or a brand, not another product. A word the catalog knows but this product
         # does not own (the "dal" in "atta 10 kg aur dal") still blocks the match.
-        known = {
-            word
-            for record in records
-            for alias in [record["name"], *record["aliases"]]  # type: ignore[union-attr]
-            for word in _forms(pack, split_size(tokens(alias)), customer=False, loose=True)
-        }
+        known = _catalog_forms(pack, records)
         unknown = [word for word in core if word not in known]
     matches = []
     for record in records:

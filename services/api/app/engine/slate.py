@@ -18,13 +18,16 @@ from app.connectors.firestore import Record
 from app.engine.confidence import SpeechEvidence
 from app.engine.disambiguation import Candidate, Resolution, ResolutionContext, resolve_entity
 from app.engine.matching import (
+    COVERED_NAME,
     MATCH_GAP,
     contains,
+    filler_words,
     mass_unit,
     measure_unit,
     phonetic,
     singular,
     tokens,
+    unknown_words,
 )
 from app.packs import ActionPack
 from app.tool_models import EntityRefInput, UpdateItemInput, UpdateOrderInput
@@ -199,12 +202,22 @@ def _support(
 
 
 def _clear_lead(resolution: Resolution) -> bool:
-    """The first match leads the second by a clear margin in how well the words fit. A tie, as for
-    "atta" between three sizes, never counts: the model may not choose for the rep."""
+    """The first match fits the words well (at least the score a covered name gets with one
+    word set aside) and leads the second by a clear margin. A tie, as for "atta" between three
+    sizes, never counts: the model may not choose for the rep. Without the floor, two products in
+    one heard text ("dal tea") would be taken as the first."""
     top, rest = resolution.ranked[0], resolution.ranked[1:]
-    return resolution.decision == "ask_yes_no" and all(
-        top.text_score - other.text_score >= MATCH_GAP for other in rest
+    return (
+        resolution.decision == "ask_yes_no"
+        and top.text_score >= COVERED_NAME - 0.1 - 1e-9
+        and all(top.text_score - other.text_score >= MATCH_GAP for other in rest)
     )
+
+
+def _only_filler_left(pack: ActionPack, rows: list[Record], words: str) -> bool:
+    """Every word the catalog does not know is a polite filler. "Tata" or "mustard" could be a
+    brand or a different product the catalog lacks; the engine cannot tell, so it asks."""
+    return set(unknown_words(pack, rows, words)) <= filler_words(pack)
 
 
 def resolve_ref(
@@ -234,7 +247,13 @@ def resolve_ref(
         if proven and top.id != ref.id:
             return Resolved(problem="rejected")
         return Resolved(entity_id=top.id, turn=turn or current)
-    if kind == "sku" and proven and top.id == ref.id and _clear_lead(resolution):
+    if (
+        kind == "sku"
+        and proven
+        and top.id == ref.id
+        and _clear_lead(resolution)
+        and _only_filler_left(pack, rows, pack_size_digits(words, pack))
+    ):
         # (Products only: a retailer the catalog lacks must still be asked about.)
         # The model named the product, the rep's own words are in the transcript, and the matcher
         # puts that same product clearly first. Asking again would only repeat the rep's words.
