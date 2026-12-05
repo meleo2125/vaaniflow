@@ -307,3 +307,16 @@ async def test_each_message_is_traced_without_a_phone_number(
         ("notify", "wa_retailer", "ok"),
     ]
     assert "555" not in str(traced)
+
+
+async def test_a_refused_send_logs_the_safe_reason_not_the_number(
+    session: Session, sent: AsyncMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    session.golden()
+    session.ask_owner()
+    approve(session)
+    sent.side_effect = wa_followup.whatsapp.WhatsAppError("Meta HTTP 400 {'code': 131030}")
+    with caplog.at_level("WARNING"):
+        await wa_followup.announce("AP-0007", client=session.client)
+    assert "Meta HTTP 400 {'code': 131030}" in caplog.text
+    assert "555" not in caplog.text
