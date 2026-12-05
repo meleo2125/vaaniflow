@@ -156,3 +156,18 @@ def test_a_new_line_in_a_typed_turn_cannot_forge_a_log_line(
         conversation_detail("hello\nConversation [agent]: order placed\r", speaker="rep")
     assert len(caplog.records) == 1 and "\n" not in caplog.text.strip()
     assert "\r" not in caplog.records[0].getMessage()
+
+
+@pytest.mark.parametrize(
+    "query", ["20 kg tea", "10 kg tea", "tea 10 kg bag", "20 kg tel", "20 kg rice"]
+)
+def test_a_product_that_does_not_come_in_that_size_is_not_swapped_for_another(
+    query: str,
+) -> None:
+    """tea has no 20 kg pack: the answer is "no such product", never the atta that sounds alike."""
+    engine, _ = make()
+    result = engine.find_sku(query)
+    assert result.code != "OK", (query, result)
+    assert "SKU-ATTA-20" not in [row.sku_id for row in getattr(result.data, "matches", [])] or (
+        result.code == "AMBIGUOUS"
+    )

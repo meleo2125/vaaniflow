@@ -145,9 +145,9 @@ def _rank(
 ) -> list[Match]:
     if not query:
         return []
-    query_form = _forms(pack, query, customer=customer)
+    # With a size said, compare words by their vowel-keeping spelling: tea and atta must not meet.
+    query_form = _forms(pack, query, customer=customer, loose=bool(sizes))
     joining = {_loose(word) for word in linking_words(pack)}
-    query_loose = _forms(pack, query, customer=False, loose=True) if sizes else ()
     honorifics = pack.lexicon.get("customers", {}).get("honorifics", []) if customer else []
     honorific_forms = {phonetic(word) for word in honorifics}
     anchors = set(query_form) - honorific_forms
@@ -168,7 +168,7 @@ def _rank(
             if numbers and numbers.isdisjoint(sizes):
                 continue
         for words in spoken:
-            form = _forms(pack, words, customer=customer)
+            form = _forms(pack, words, customer=customer, loose=bool(sizes))
             joined_honorific = (
                 len(form) > 1 and form[-1] in honorific_forms and query_form == ("".join(form),)
             )
@@ -180,20 +180,19 @@ def _rank(
                 score = max(score, fuzz.ratio(" ".join(query_form), " ".join(matched)) / 100)
                 exact = exact or query == words
             elif contains(form, query_form) or (
-                len(query_form) == len(form) and not anchors.isdisjoint(form)
-            ):
+                not sizes and len(query_form) == len(form) and not anchors.isdisjoint(form)
+            ):  # the same-length typo rule is off with a size: one wrong word must not pass
                 score = max(score, fuzz.ratio(" ".join(query_form), " ".join(form)) / 100)
-            loose_form = _forms(pack, words, customer=False, loose=True) if sizes else ()
-            if sizes and len(loose_form) > 1 and set(loose_form) <= set(query_loose):
+            if sizes and len(form) > 1 and set(form) <= set(query_form):
                 # Everything the product is called was said, in any order, with filler words
                 # between ("aata 20 kilo ka bag"): as sure as the exact name.
                 score = max(score, COVERED_NAME)
-        if sizes and len(query_loose) > 1:
+        if sizes and len(query_form) > 1:
             # "20kg bag", "25 kg chawal": every word said is one of this product's own words.
             vocabulary = {
                 word for words in spoken for word in _forms(pack, words, customer=False, loose=True)
             }
-            if {word for word in query_loose if word not in joining} <= vocabulary:
+            if {word for word in query_form if word not in joining} <= vocabulary:
                 score = max(score, COVERED_NAME)
         if score > cutoff:
             matches.append(
