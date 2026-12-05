@@ -94,8 +94,8 @@ Seed reset, then follow `DEMO_SCRIPT.md` three times in a row. Pass criteria:
 2. Credit issue appears at 46,500 vs 40,000.
 3. WhatsApp message arrives on the owner's phone within 3 seconds.
 4. After tapping Approve, the agent speaks unprompted within 3 seconds.
-5. Final read-back, rep says "haan", `/erp` row flashes, stock 175/70, outstanding 46,500.
-6. Retailer WhatsApp confirmation arrives (PRD S3, needs the WhatsApp service window from SETUP section 5).
+5. The order is booked with no second yes from the rep: `/erp` row flashes, stock 175/70, outstanding 46,500.
+6. Retailer WhatsApp confirmation arrives in the language chosen on the rep screen (PRD S3, needs `RETAILER_WHATSAPP` and the WhatsApp service window from SETUP section 5), and the owner gets a receipt.
 7. `/trace` shows heard, tool_call, policy, human_gate, commit, speak events with ms.
 8. "Wapas karo" reverses it (S1) and the `/erp` numbers return.
 

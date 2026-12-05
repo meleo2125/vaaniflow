@@ -81,11 +81,6 @@ class FakeGateway:
                 LISTENING,
             ],
             [
-                {"type": "order.update", "order_id": "A-1042", "status": "confirmed"},
-                agent("Order A-1042 ho gaya."),
-                LISTENING,
-            ],
-            [
                 {"type": "order.update", "order_id": "A-1042", "status": "undone"},
                 agent("Order wapas ho gaya."),
                 LISTENING,
@@ -96,7 +91,8 @@ class FakeGateway:
         self.inbox.put_nowait(
             {"type": "approval.update", "approval_id": "AP-0007", "status": "approved"}
         )
-        self.inbox.put_nowait(agent("Approval aa gaya. Total Rs 12,900. Confirm karun?"))
+        self.inbox.put_nowait({"type": "order.update", "order_id": "A-1042", "status": "confirmed"})
+        self.inbox.put_nowait(agent("Approval aa gaya. Order A-1042 confirmed. Total Rs 12,900."))
 
 
 def run(gateway: FakeGateway, **kwargs) -> list[dict]:
@@ -126,9 +122,8 @@ def test_full_run_passes_every_check_with_measured_values() -> None:
         golden.LINES[1],
         golden.LINES[2],
         golden.LINES[3],
-        golden.LINES[4],
     ]
-    assert by_name["readback_after_approval_ms"]["value"] >= 0
+    assert by_name["agent_speaks_after_approval_ms"]["value"] >= 0
     assert by_name["order_confirmed"]["value"] == "A-1042"
     assert by_name["stock_after_commit"]["value"] == {
         "atta": 175,

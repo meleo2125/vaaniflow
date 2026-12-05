@@ -143,7 +143,7 @@ confidence:
 approval:
   approver: O-01
   channel: whatsapp
-  timeout_minutes: 15
+  timeout_minutes: 120
   on_timeout: expire_and_notify_rep
 
 ui:

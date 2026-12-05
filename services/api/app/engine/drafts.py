@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from app.agent.evidence import is_affirmative, is_consent, is_undo_request
 from app.connectors.firestore import ErpConnector, Record
+from app.connectors.wa_text import Line, normalize_language, owner_request
 from app.engine import approvals
 from app.engine.catalog import Customer, Sku
 from app.engine.claims import Claim, ClaimLedger
@@ -181,8 +182,11 @@ class OrderEngine:
         catalog: tuple[list[Record], list[Record]] | None = None,
         notify_owner: Callable[[str, str], str | None] | None = None,
         on_approval: Callable[[dict[str, object]], None] | None = None,
+        language: str = "en",
     ) -> None:
         self.erp = erp
+        # The rep screen's language: the WhatsApp messages about this session's orders use it.
+        self.language = normalize_language(language)
         self.pack = pack
         self.session_id = session_id
         self.draft_id = draft_id
@@ -731,6 +735,7 @@ class OrderEngine:
             reason=args.reason_code,
             now=self.clock(),
             order_key=idempotency_key(self.session_id, draft.id, draft.version),
+            language=self.language,
         )
         if approval_id is None:
             messages = {
@@ -762,6 +767,7 @@ class OrderEngine:
             0,
             {"approval_id": approval_id, "reason": args.reason_code, "sent_via": sent},
         )
+        self._hand_over(draft)
         return ToolSuccess[RequestApprovalData](
             ok=True,
             code=code,
@@ -789,21 +795,25 @@ class OrderEngine:
         validation = draft.validation
         assert validation is not None
         customer = Customer.model_validate(self.erp.get_customer(draft.customer_id))
-        items = ", ".join(
-            f"{line.qty} {line.unit} {line.name}"
-            + (
-                f" (calculated from {draft.bases[line.sku_id]})"
-                if line.sku_id in draft.bases
-                else ""
-            )
-            for line in draft.lines
-        )
+        codes = {issue.code for issue in validation.issues}
+        reasons = [reason] if not (reason == "QTY_ANOMALY" and reason not in codes) else []
+        if "DUPLICATE_SUSPECTED" in codes:
+            reasons.append("DUPLICATE_SUSPECTED")
         credit = validation.credit
-        text = (
-            f"Approval {approval_id} for order {order_id}: {customer.name}, {items}, "
-            f"total Rs {draft.total:,}. Reason: "
-            f"{approvals.owner_approval_reason(reason, validation.issues)}. "
-            f"Credit: projected Rs {credit.projected:,} against limit Rs {credit.limit:,}."
+        text = owner_request(
+            self.language,
+            approval_id=approval_id,
+            order_id=order_id,
+            customer=customer.name,
+            lines=[
+                Line(line.name, line.qty, line.unit, line.line_total, draft.bases.get(line.sku_id))
+                for line in draft.lines
+            ],
+            total=draft.total,
+            reasons=reasons,
+            projected=credit.projected,
+            limit=credit.limit,
+            rep=self.rep_id or "",
         )
         wa_message_id = None
         if self.notify_owner is not None:
@@ -813,6 +823,15 @@ class OrderEngine:
                 logger.warning("Owner WhatsApp send failed (%s)", type(error).__name__)
         approvals.record_delivery(self.firestore, approval_id, wa_message_id)
         return "whatsapp" if wa_message_id else "erp"
+
+    def _hand_over(self, draft: Draft) -> None:
+        """The owner now holds this order. The rep's next words start a new one."""
+        self.anomaly_asked = None
+        self.undo_offer = None
+        self.approval_offer = None
+        self.slate = Slate()
+        self.replaces = None
+        self.last_version, self.draft, self.slate_draft = draft.version, None, False
 
     def _supersede_approval(self, draft: Draft | None = None) -> None:
         """A new draft version needs its own approval; withdraw the old one and its reservation."""

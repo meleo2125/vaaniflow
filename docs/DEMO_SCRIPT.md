@@ -18,8 +18,8 @@ Run the final demo on Google Cloud. Show the deployed HTTPS URL and the owner's 
 | 0:22-0:32 | Ravi interrupts the read-back. Audio stops. Draft updates to 25 bag (total 12,900) | Ravi: "Nahi, atta 25 bag." The agent then says the credit limit is exceeded and offers to ask the owner (next row). |
 | 0:32-0:48 | `/trace` lights up: tool calls in parallel, policy event: credit 46,500 vs limit 40,000, tier T2 | Narration: "The model proposes. Our engine checks stock, price, credit, duplicates. Credit limit breached." Agent: "Credit limit paar ho raha hai. Anand sir se approval maangu?" Ravi: "Haan." |
 | 0:48-1:05 | Owner's phone: WhatsApp message with Approve/Reject. Tap Approve. `/trace` shows human_gate | Narration: "A human stays in the loop where it matters, on WhatsApp." |
-| 1:05-1:20 | Agent speaks on its own: "Approval aa gaya. Sharma General Store, 25 bag atta, 10 case Parle-G, total 12,900. Confirm karun?" Ravi: "Haan." | Narration: "No order is committed without a read-back and a yes." |
-| 1:20-1:35 | `/erp`: new order row flashes, stock 175/70, outstanding 46,500. Retailer's WhatsApp confirmation in Hindi | Agent: "Order A-1042 ho gaya." |
+| 1:05-1:20 | Agent speaks on its own: "Approval aa gaya. Order A-1042 confirmed, Sharma General Store, total Rs 12,900." Ravi does not need to say anything: the owner's tap is the gate | Narration: "The owner's tap books the order. The model never writes to the system of record." |
+| 1:20-1:35 | `/erp`: new order row flashes, stock 175/70, outstanding 46,500. The owner gets a receipt and the retailer a confirmation on WhatsApp, in the language picked on the rep screen | Narration: "Ravi can already be on the next order while the owner decides." |
 | 1:35-1:44 | Ravi: "Wapas karo." Order status undone, ledger reversal row, numbers restore | Narration: "Everything is audited and reversible." |
 | 1:44-1:52 | Trace summary and measured cost per order. Label the SP1 real-mic medians (D-22): **614 ms** from client speech-end detection to first audio, **1,330 ms** from last voiced chunk to first audio (includes the 700 ms silence wait). Pack switcher: Delivery & COD (only if X1 done) | Narration: "Swap the Action Pack and the same engine runs any field workflow. VaaniFlow, built on Gemini." |
 | 1:52-2:00 | End card: team, repo link, #BuildwithGemini | |
@@ -30,8 +30,7 @@ Cut order if over time: drop pack switcher, then undo, then retailer WhatsApp.
 1. "Sharma ji ke yahan 8 bag das kilo atta aur 10 case Parle-G likh do."
 2. (interrupting the read-back) "Nahi, atta 25 bag."
 3. "Haan, maang lo." (when asked about approval)
-4. "Haan." (final confirm)
-5. "Wapas karo." (undo)
+4. "Wapas karo." (undo, after the owner's tap booked the order)
 Why 8 bags first, and why "das kilo": the money is 33,600 outstanding + 8 x 420 + 10 x 240 = 39,360, under the 40,000 limit, so the first draft is clean and the agent reads it back. After "atta 25 bag" it is 33,600 + 12,900 = 46,500, over the limit. A first line of 20 bags would already breach the limit (44,400) and skip the read-back. The catalog has two atta sizes (SKU-ATTA-10, SKU-ATTA-20), so always say the pack size ("das kilo"), or the agent has to ask which one.
 Agent replies are generated, so never script them word for word. If the agent says something different, keep the take only if the facts are right.
 
@@ -53,7 +52,7 @@ Q&A prep: see section 5.
 | What does it cost? | Measured cost per order from the trace, plus the model in the idea deck. Say it as an estimate, not a result. |
 | Languages? | Hinglish (code-switching) on the golden path. Add more by editing the pack lexicon and prompt fragment. |
 | How is this on Gemini Enterprise? | The voice gateway runs on Cloud Run and uses the raw `google-genai` Live client. ADK powers the read-only Ops agent. Report the actual Gemini Enterprise registration status based on access after shortlisting (D-55, D-56, OQ-3). |
-| What if the owner never answers? | Approval times out in 15 minutes, reserve released, rep is told. |
+| What if the owner never answers? | Approval times out in 2 hours, reserve released, rep is told if the session is open and the owner gets an "expired" note. |
 
 ## 6. Pre-flight checklist (do 10 minutes before)
 - [ ] Seed reset done, `/erp` shows stock atta 200, Parle-G 80, C-001 outstanding 33,600

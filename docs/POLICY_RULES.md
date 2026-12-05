@@ -46,7 +46,7 @@ Slots under `reask_below` (0.70) are returned in `low_confidence_slots`. The age
 2. `rep_confirmed == true`
 3. The latest final user transcript after the read-back is not empty and was produced after the read-back timestamp (the engine checks `last_user_turn_at > readback_at`)
 4. State is `validated` and tier is not T3
-5. If tier is T2: approval exists with status `approved` for this draft version
+5. If tier is T2: approval exists with status `approved` for this draft version (after the owner approves, the engine books the order itself; this rule then applies to the rep's own `confirm_order` only)
 
 Any draft edit resets 1 and 5 (a new version needs a new read-back and, if T2, a fresh approval).
 
@@ -78,6 +78,6 @@ Allowed when order status is `confirmed` (not `delivered`). One transaction: ord
 ## Approval flow
 1. `request_approval` creates `approvals/AP-xxxx` (`pending`), order `pending_approval`, stock **reserved** (increase `skus.reserved`), WhatsApp interactive message to the owner.
 2. Owner taps Approve/Reject (webhook) or clicks in `/erp`. Both call the same engine function `resolve_approval`.
-3. Gateway injects a SYSTEM EVENT into the live session (see AGENT_PROMPT.md). Agent speaks the result.
-4. Approve: order stays `pending_approval` until the rep confirms the read-back, then `confirm_order` moves it to `confirmed`. Reject: reservation released, order `rejected`.
-5. Timeout (15 min): approval `expired`, reservation released, rep notified.
+3. The rep's draft is handed over to the owner (D-91): the rep may start another order, and ending the session does not withdraw the approval.
+4. Approve: the engine books the held order at once (`commit_approved`, same transaction and idempotency key as `confirm_order`). The owner's tap is the human gate; the rep is **not** asked for a second read-back. The server tells the rep if the session is open. If booking fails (stock, hold, outage) the approval stays `approved`, the order stays `pending_approval`, and a second tap retries it. Reject: reservation released, order `rejected`.
+5. Timeout (2 hours, pack `approval.timeout_minutes`): approval `expired`, reservation released, rep notified if the session is open and the owner gets a receipt. An approved order that never booked is released (`released_at`) without rewriting the approval. Timers live in the server process and are re-armed from Firestore at startup.
