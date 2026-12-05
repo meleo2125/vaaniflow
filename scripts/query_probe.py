@@ -267,7 +267,9 @@ async def ask(base: str, token: str, q: Question, project: str) -> dict[str, Any
             turn = await gp.say(ws, q.text, 60)
             reply, first, total = turn.agent_text(), turn.first_agent_ms, turn.listening_ms
         except Exception as error:
-            reply, first, total = f"ERROR {type(error).__name__}", None, None
+            closed = getattr(error, "rcvd", None)
+            detail = f" code={closed.code} reason={closed.reason!r}" if closed else f" {error}"
+            reply, first, total = f"ERROR {type(error).__name__}{detail}", None, None
     await asyncio.sleep(1.5)  # trace events are written best-effort, just after the turn
     return {
         "id": q.qid,
@@ -305,15 +307,20 @@ async def main() -> int:
         wanted = set(args.only.split(","))
         questions = [q for q in questions if q.category in wanted]
     results = []
+    failures = 0
     for q in questions:
         row = await ask(args.url.rstrip("/"), token, q, args.project)
         results.append(row)
+        failures = failures + 1 if row["pass"] is None else 0
         mark = {True: "PASS", False: "FAIL", None: "n/a "}[row["pass"]]
         print(
             f"{mark} {q.qid:<16} {row['turn_ms']} ms  tools={row['tools']}\n"
             f"     {row['reply'][:160]!r}",
             flush=True,
         )
+        if failures >= 3:
+            print("Three sessions in a row did not answer. Stopping: check the server first.")
+            break
     summary: dict[str, Any] = {}
     for category in sorted({r["category"] for r in results}):
         rows = [r for r in results if r["category"] == category]
