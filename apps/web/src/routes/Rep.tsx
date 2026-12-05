@@ -209,16 +209,6 @@ export default function Rep() {
         {!live && (
           <div className="welcome" data-after-order={view !== null}>
             <h1>{t('welcome.title')}</h1>
-            <p>{t('welcome.what')}</p>
-            <p>{t('welcome.body')}</p>
-            <div className="front-door">
-              <strong>{t('welcome.try')}</strong>
-              <ul>
-                <li>“{t('welcome.ex1')}”</li>
-                <li>“{t('welcome.ex2')}”</li>
-                <li>“{t('welcome.ex3')}”</li>
-              </ul>
-            </div>
             <button type="button" className="btn primary hero" onClick={() => void connect('voice')}>
               <MicIcon /> {t('welcome.start')}
             </button>

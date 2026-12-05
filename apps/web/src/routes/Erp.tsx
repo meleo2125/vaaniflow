@@ -69,7 +69,7 @@ export default function Erp() {
   )
   const [token, setToken] = useState('')
   const demoApproval = useDemoApproval()
-  useEffect(() => { document.title = 'Back office · DistroOS' }, [])
+  useEffect(() => { document.title = 'ERP · DistroOS' }, [])
   const { picks } = usePicks()
   const latest = picks[0]
   const progress = useJourney(latest?.sessionId ?? '')
