@@ -10,7 +10,7 @@ Two frame types on the same socket:
 ## Client -> server (JSON)
 | type | fields | meaning |
 |---|---|---|
-| `start` | `{pack, rep_id, device}` | begin the session. Server answers `session.ready`. |
+| `start` | `{pack, rep_id, device, language?}` | begin the session. Server answers `session.ready`. `language` is the language chosen on the rep screen: `en`, `hi`, `ta`, `hinglish` or `tanglish`. It sets the language of the WhatsApp messages the order sends and is stored on the approval. Absent or unknown means `en`. It does not change the language the agent speaks. |
 | `speech_end` | `{client_ts}` (ms epoch) | client VAD detected the rep stopped speaking. Used for `first_audio_ms`. |
 | `noise` | `{level_db, snr_db}` every 500 ms | ambient level estimate. Feeds confidence rules. |
 | `text` | `{text}` | typed fallback input (dev/testing only). |
@@ -28,7 +28,7 @@ Two frame types on the same socket:
 | `draft.update` | `{draft}` | full draft object (see below). Sent after every draft change. |
 | `slot.flag` | `{slot, reason, options?}` | low-confidence or ambiguous slot to highlight. |
 | `approval.update` | `{approval_id, status}` | `pending` / `approved` / `rejected`. |
-| `order.update` | `{order_id, status}` | `confirmed` / `undone` / `pending_approval`. |
+| `order.update` | `{order_id, status}` | `confirmed` / `undone` / `pending_approval` / `rejected`. May arrive for an earlier order after the rep has started another draft, then with `earlier: true` (the client must not stamp the voucher on screen with it): the owner's answer can come at any time while the session is open, and the order is then committed or rejected by the engine. |
 | `latency` | `{first_audio_ms, tool_ms_total}` | after each agent turn. |
 | `state` | `{value}` | `listening` / `thinking` / `speaking` / `reconnecting` / `idle`. |
 | `error` | `{code, message}` | non-fatal errors. |
