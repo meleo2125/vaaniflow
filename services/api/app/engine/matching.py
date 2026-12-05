@@ -193,7 +193,7 @@ def _rank(
     customer: bool,
     route: int | None,
     id_field: str,
-    sizes: Collection[str] = (),
+    sizes: Collection[tuple[str, str]] = (),
 ) -> list[Match]:
     if not query:
         return []
@@ -207,6 +207,8 @@ def _rank(
     # The words that say who or what this is: not numbers, units, honorifics, filler or shop words.
     core = [word for word in query_form if word not in ignored | shop and not word.isdigit()]
     anchors = set(core)
+    if not core and not sizes:
+        return []  # only counts, units, honorifics, filler or shop words: nothing says who or what
     # Extra words the direct matching cannot absorb. An honorific alone ("Sharma ji") is not one:
     # the aliases already carry it, and treating it as filler would blur Sharma ji from Sharma.
     extra = [
@@ -226,18 +228,21 @@ def _rank(
             tokens(alias) if customer else split_size(tokens(alias))
             for alias in [record["name"], *aliases]
         ]
-        if sizes:
-            # A size was said: a product that only comes in other sizes is not a candidate.
-            numbers = {word for words in spoken for word in words if word.isdigit()}
-            if numbers and numbers.isdisjoint(sizes):
-                continue
+        vocabulary = {
+            word
+            for words in spoken
+            for word in _forms(pack, words, customer=customer, loose=not customer)
+        }
+        words_ok = set(core) <= vocabulary  # every distinctive word said is this record's own
+        if sizes and not sizes <= {pair for words in spoken for pair in _size_pairs(words)}:
+            continue  # a size was said: only a product sold in that size (number AND unit)
         for words in spoken:
             form = _forms(pack, words, customer=customer, loose=not customer)
             joined_honorific = (
                 len(form) > 1 and form[-1] in joined_forms and query_form == ("".join(form),)
             )
             full = query_form == form or joined_honorific
-            partial = len(query) == 1 and query_form[0] in form
+            partial = len(query) == 1 and query_form[0] in form and query_form[0] in anchors
             if full or partial:
                 # Score the matched span so a shared surname or size-less product stays ambiguous.
                 matched = form if full and not joined_honorific else (query_form[0],)
@@ -247,20 +252,15 @@ def _rank(
                 not sizes and len(query_form) == len(form) and not anchors.isdisjoint(form)
             ):  # the same-length typo rule is off with a size: one wrong word must not pass
                 score = max(score, fuzz.ratio(" ".join(query_form), " ".join(form)) / 100)
-            if sizes and len(form) > 1 and set(form) <= set(query_form):
+            if sizes and words_ok and len(form) > 1 and set(form) <= set(query_form):
                 # Everything the product is called was said, in any order, with filler words
                 # between ("aata 20 kilo ka bag"): as sure as the exact name.
                 score = max(score, COVERED_NAME)
             if customer:
                 meaningful = [word for word in form if word not in ignored]
-                if len(meaningful) > 1 and set(meaningful) <= set(query_form):
+                if words_ok and len(meaningful) > 1 and set(meaningful) <= set(query_form):
                     # "Gupta Provision store wale": the whole name was said, with extra words.
                     score = max(score, COVERED_NAME)
-        vocabulary = {
-            word
-            for words in spoken
-            for word in _forms(pack, words, customer=customer, loose=not customer)
-        }
         if sizes and len(query_form) > 1:
             # "20kg bag", "25 kg chawal": every word said is one of this product's own words.
             joining = {_loose(word) for word in linking_words(pack)}
@@ -341,17 +341,20 @@ def split_area(
     return None, words
 
 
-def _asked_sizes(query: tuple[str, ...], raw: str) -> set[str]:
-    """The numbers in a product query that name a size: a number right before kg, g, L or ml
-    ("20 kg bag"). A bare number ("10 atta") is a count, and a decimal ("1.5 kg") is not a size
-    any product is sold in, so both are left to the ordinary ranking, which asks."""
-    if re.search(r"\d[.,]\d", raw):
-        return set()
+def _size_pairs(words: tuple[str, ...]) -> set[tuple[str, str]]:
+    """The sizes in some words as (number, unit): "20 kilo" -> ("20", "kg"), "1 L" -> ("1", "l").
+    The 12 in "12 pouch case" is a pack count, not a size, because no measure follows it."""
     return {
-        word
-        for index, word in enumerate(query[:-1])
-        if word.isdigit() and measure_unit(query[index + 1]) in _MEASURES
+        (word, measure_unit(words[index + 1]))
+        for index, word in enumerate(words[:-1])
+        if word.isdigit() and measure_unit(words[index + 1]) in _MEASURES
     }
+
+
+def _asked_sizes(query: tuple[str, ...]) -> set[tuple[str, str]]:
+    """The sizes a product query names: a number right before kg, g, L or ml ("20 kg bag"). A bare
+    number ("10 atta") is a count and is left to the ordinary ranking, which asks."""
+    return _size_pairs(query)
 
 
 def rank_skus(
@@ -361,6 +364,8 @@ def rank_skus(
     *,
     id_field: str = "sku_id",
 ) -> list[Match]:
+    if re.search(r"\d[.,]\d", query):
+        return []  # no product is sold in a decimal size ("1.5 kg"); never round it to another
     words = split_size(tokens(query))
     return _rank(
         pack,
@@ -369,7 +374,7 @@ def rank_skus(
         customer=False,
         route=None,
         id_field=id_field,
-        sizes=_asked_sizes(words, query),
+        sizes=_asked_sizes(words),
     )
 
 

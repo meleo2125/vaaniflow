@@ -214,3 +214,112 @@ def test_sharma_ji_with_filler_is_the_same_retailer_as_sharma_ji(query: str) -> 
     assert customer("Sharma ji").data.matches[0].customer_id == C["sharma"]
     result = customer(query)
     assert result.code == "OK" and result.data.matches[0].customer_id == C["sharma"], result
+
+
+# ---- review round: extra names, decimals, lone generic words, size units, two products ----------
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "Mohan Verma Mart",
+        "Mohan Gupta Provision",
+        "Raju Khan Stores",
+        "Raju Joshi Super Market",
+        "Joshi Super Market Gupta",
+        "Gupta Provision Mohan",
+        "Not Gupta Provision",
+        "Khan Patel Traders",
+        "Patel Verma Mart",
+        "Sharma Gupta Provision",
+        "Sharma ji Gupta Provision",
+    ],
+)
+def test_a_second_name_in_the_query_is_never_silently_dropped(query: str) -> None:
+    """Every distinctive word said must be one of the retailer's own words."""
+    result = customer(query)
+    assert result.code != "OK", (query, result)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "0.5 kg salt",
+        "1.5 kg salt",
+        "0.5 litre oil",
+        "1.5 L oil",
+        "2.5 litre oil",
+        "2.5 kg rice",
+        "2.5 kg dal",
+        "1.5 kg tea",
+        "1,5 kg salt",
+    ],
+)
+def test_a_decimal_size_never_becomes_a_whole_size_product(query: str) -> None:
+    result = sku(query)
+    assert result.code != "OK", (query, result)
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["litre", "litres", "liter", "ltr", "लीटर", "gram", "gm", "grams", "ग्राम", "L", "pouch", "bag"],
+)
+def test_a_unit_word_alone_never_picks_a_product(query: str) -> None:
+    result = sku(query)
+    assert result.code != "OK", (query, result)
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["Store", "mart", "traders", "provision", "general", "kirana", "market", "super", "ji", "bhai"],
+)
+def test_a_shop_word_or_honorific_alone_never_picks_a_retailer(query: str) -> None:
+    result = customer(query)
+    assert result.code != "OK", (query, result)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "12 kg noodles",
+        "12 g noodles",
+        "4 kg soap",
+        "48 g soap",
+        "24 kg tea",
+        "24 g tea",
+        "250 kg tea",
+        "250 ml tea",
+        "1 L salt",
+        "1 g salt",
+        "25 g salt",
+        "1 kg oil",
+        "12 kg oil",
+        "12 L oil",
+    ],
+)
+def test_a_size_must_be_one_the_product_is_sold_in_with_that_unit(query: str) -> None:
+    """The 12, 24, 25 in "12 pouch case" are pack counts, not sizes in kg, g or L."""
+    result = sku(query)
+    assert result.code != "OK", (query, result)
+
+
+def test_a_size_that_only_another_product_has_is_not_offered() -> None:
+    result = sku("25 kg bag")
+    assert [row.sku_id for row in result.data.matches] == ["SKU-RICE-25"]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "atta 10 kg aur dal",
+        "atta 10 kg aur tea",
+        "atta 10 kg aur oil 1 L",
+        "10 kg atta 1 litre oil",
+        "atta 5 kg dal 5 kg",
+        "5 kg atta aur 5 kg dal",
+        "5 kg rice 25 kg",
+    ],
+)
+def test_two_products_in_one_query_never_resolve_to_one_of_them(query: str) -> None:
+    result = sku(query)
+    assert result.code != "OK", (query, result)
