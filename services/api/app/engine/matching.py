@@ -4,6 +4,7 @@ import re
 import unicodedata
 from collections.abc import Collection
 from dataclasses import dataclass
+from typing import cast
 
 from rapidfuzz import fuzz
 
@@ -286,6 +287,27 @@ def rank_skus(
     id_field: str = "sku_id",
 ) -> list[Match]:
     words = split_size(tokens(query))
+    plain = {
+        word
+        for phrase in pack.lexicon.get("skus", {}).get("plain", [])
+        for word in tokens(str(phrase))
+    }
+    rest = tuple(word for word in words if word not in plain)
+    if rest and len(rest) < len(words):
+        # "normal aata": the rep means the product whose own alias is just "aata".
+        key = tuple(_loose(singular(word)) for word in rest)
+        hits = [
+            record
+            for record in records
+            if any(
+                tuple(_loose(singular(word)) for word in tokens(str(alias))) == key
+                for alias in cast(list[str], record["aliases"])
+            )
+        ]
+        if hits:
+            hits.sort(key=lambda record: str(record[id_field]))
+            return [Match(record, COVERED_NAME, False, False) for record in hits]
+        words = rest
     return _rank(
         pack,
         records,

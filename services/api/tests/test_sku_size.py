@@ -197,3 +197,57 @@ def test_answering_which_atta_with_a_size_finishes_the_line(answer: str) -> None
     )
     assert second.ok and not second.data.ambiguous, second
     assert [(line.sku_id, line.qty) for line in second.data.lines] == [("SKU-ATTA-20", 2)]
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["normal aata", "normal atta", "regular atta", "usual atta", "plain atta", "atta normal",
+     "नॉर्मल आटा", "standard aata"],
+)  # fmt: skip
+def test_normal_atta_is_the_plain_named_atta(query: str) -> None:
+    """The agent asked "which atta?" and the rep said "normal aata": the product whose own name
+    is just "atta" (the 10 kg bag), not a shorter list that leaves it out."""
+    engine, _ = make()
+    result = engine.find_sku(query)
+    assert result.ok and result.code == "OK", (query, result)
+    assert [row.sku_id for row in result.data.matches] == ["SKU-ATTA-10"]
+
+
+def test_normal_with_another_product_names_that_products_plain_word() -> None:
+    engine, _ = make()
+    assert engine.find_sku("normal chawal").data.matches[0].sku_id == "SKU-RICE-25"
+    assert engine.find_sku("regular tel").data.matches[0].sku_id == "SKU-OIL-1"
+
+
+def test_normal_alone_or_before_an_unknown_product_stays_unresolved() -> None:
+    engine, _ = make()
+    for query in ("normal", "normal pizza"):
+        result = engine.find_sku(query)
+        assert result.code != "OK", (query, result)
+
+
+def test_normal_does_not_override_a_size() -> None:
+    engine, _ = make()
+    result = engine.find_sku("normal 20 kg atta")
+    assert result.data.matches[0].sku_id == "SKU-ATTA-20" and len(result.data.matches) == 1
+
+
+def test_answering_normal_aata_to_the_which_atta_question_finishes_the_line() -> None:
+    engine, _ = make()
+    engine.record_user_turn("")
+    engine.update_order(
+        {
+            "customer": {"query": "Sharma ji SV Road"},
+            "items": [{"sku": {"query": "aata"}, "qty": 2, "unit": "bag"}],
+        },
+        evidence=SpeechEvidence(
+            transcript="Sharma ji SV Road 2 bag aata", turn_id="t1", typed=True
+        ),
+    )
+    engine.record_user_turn("")
+    second = engine.update_order(
+        {"items": [{"sku": {"query": "normal aata"}, "qty": 2, "unit": "bag"}]},
+        evidence=SpeechEvidence(transcript="normal aata", turn_id="t2", typed=True),
+    )
+    assert second.ok and not second.data.ambiguous, second
+    assert [(line.sku_id, line.qty) for line in second.data.lines] == [("SKU-ATTA-10", 2)]
