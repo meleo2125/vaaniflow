@@ -8,9 +8,12 @@ export type Measured = { orderId: string; seconds: number }
  */
 export function measureOrder(events: TraceEvent[]): Measured | null {
   const spoke = events.find((event) => event.name === 'transcript_final')
+  // A rep-confirmed order commits as `confirmed`; an approved one commits with code OK.
   const done = events.find(
-    (event) => event.kind === 'commit' && event.detail.status === 'confirmed'
-      && typeof event.detail.order_id === 'string',
+    (event) => event.kind === 'commit' && typeof event.detail.order_id === 'string'
+      && (event.detail.status === 'confirmed'
+        || (event.name === 'approval_commit' && event.status !== 'error'
+          && (event.detail.code === 'OK' || event.detail.code === 'IDEMPOTENT_REPLAY'))),
   )
   if (!spoke || !done) return null
   const seconds = Math.max(0, Math.round((done.ts.getTime() - spoke.ts.getTime()) / 1000))
