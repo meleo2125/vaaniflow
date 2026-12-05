@@ -35,15 +35,6 @@ export default function DraftCard({ draft, approval, order, claim, onDismissClai
   const stamp = order ? (STAMPS[order.status] ?? { label: order.status, tone: 'quiet' as Tone }) : null
   return (
     <article className="voucher" aria-label="Current order voucher">
-      <div
-        className="stamp"
-        key={order ? `${order.id}:${order.status}` : 'draft'}
-        data-tone={stamp ? stamp.tone : 'draft'}
-        role="status"
-      >
-        {stamp ? stamp.label : 'Draft'}
-        {order && <small>{order.id}</small>}
-      </div>
       {claim && (
         <div className="claim-flag" role="alert">
           <strong>Not confirmed.</strong> {claim}
@@ -54,6 +45,15 @@ export default function DraftCard({ draft, approval, order, claim, onDismissClai
         <div>
           <h2>{draft.customerName ?? 'Retailer not chosen yet'}</h2>
           <p className="voucher-meta">Order voucher · draft v{draft.version}</p>
+        </div>
+        <div
+          className="stamp"
+          key={order ? `${order.id}:${order.status}` : 'draft'}
+          data-tone={stamp ? stamp.tone : 'draft'}
+          role="status"
+        >
+          {stamp ? stamp.label : 'Draft'}
+          {order && <small>{order.id}</small>}
         </div>
       </header>
       <hr className="voucher-rule" />

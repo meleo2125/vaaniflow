@@ -1,26 +1,26 @@
 /*
  * VaaniFlow design tokens. Every colour, size and duration in index.css comes from here.
- * Idea: a distributor's ledger. Cool paper, deep ink, one brand green, a marigold for "waiting"
- * and a stamp red for "stop". The order voucher is the one loud thing; everything else is quiet.
+ * Direction A, clean assistant: white and near-white surfaces, deep ink, one brand green, marigold for
+ * "waiting" and red for "stop". Bold tight sans, hairline borders, no shadows, pill buttons.
  */
 :root {
   /* Colour: surfaces */
-  --paper: #eef1ec;
+  --paper: #f6f7f9;
   --surface: #ffffff;
-  --surface-2: #f6f8f4;
-  --line: #d3dbd2;
-  --line-strong: #b6c2b5;
+  --surface-2: #f3f5f7;
+  --line: #e3e6ea;
+  --line-strong: #cdd3da;
 
   /* Colour: ink */
-  --ink: #10202b;
-  --ink-2: #44565f;
-  --ink-3: #66767e;
+  --ink: #0b1220;
+  --ink-2: #475467;
+  --ink-3: #667085;
   --on-ink: #f3f7f4;
 
   /* Colour: brand and states (each state has a fill and a readable ink) */
   --brand: #0b6b5c;
   --brand-strong: #084f44;
-  --brand-tint: #dcefe9;
+  --brand-tint: #e0f2ec;
   --ok: #11553f;
   --ok-tint: #dff2e8;
   --wait: #6b4300;
@@ -32,8 +32,8 @@
   --info-tint: #e6eefb;
 
   /* Type */
-  --font-sans: "Instrument Sans", "Noto Sans Devanagari", system-ui, sans-serif;
-  --font-serif: "Instrument Serif", "Noto Serif Devanagari", Georgia, serif;
+  --font-sans: "Geist", "Noto Sans Devanagari", "Noto Sans Tamil", system-ui, sans-serif;
+  --font-serif: var(--font-sans);
   --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace;
   --text-xs: .75rem;
   --text-sm: .875rem;
@@ -52,9 +52,9 @@
   --s6: 2rem;
   --s7: 3rem;
   --r-sm: .375rem;
-  --r-md: .625rem;
-  --r-lg: 1rem;
-  --lift: 0 1px 0 rgb(16 32 43 / .04), 0 12px 32px -12px rgb(16 32 43 / .22);
+  --r-md: .75rem;
+  --r-lg: 1.25rem;
+  --lift: none;
   --focus: 0 0 0 3px var(--surface), 0 0 0 5px var(--brand);
 
   /* Motion: only for something that just changed */
