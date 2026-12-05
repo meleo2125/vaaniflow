@@ -13,7 +13,9 @@ _SLATE_HEADING = "## Slate variant"
 _MCP_HEADING = "## MCP variant"
 
 
-def catalog_block(customers: list[Record], skus: list[Record], *, mcp: bool = False) -> str:
+def catalog_block(
+    customers: list[Record], skus: list[Record], *, mcp: bool = False, data: bool = False
+) -> str:
     """List the IDs the model may propose, each with the names reps use for it."""
 
     def row(record: Record, id_field: str) -> str:
@@ -29,7 +31,13 @@ def catalog_block(customers: list[Record], skus: list[Record], *, mcp: bool = Fa
     )
     return (
         f"{header}\n"
-        "Retailers on today's route:\n"
+        + (
+            "Retailers on today's route (NOT every retailer; for any other shop, and for any "
+            "question about an address, an area, a last order or a count, call query_data "
+            "instead of answering from this list):\n"
+            if data
+            else "Retailers on today's route:\n"
+        )
         + "\n".join(row(record, "customer_id") for record in customers)
         + "\nProducts:\n"
         + "\n".join(row(record, "sku_id") for record in skus)

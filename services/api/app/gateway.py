@@ -534,7 +534,9 @@ async def rep_socket(ws: WebSocket) -> None:
             route_customers,
             voice=voice,
             catalog=(
-                catalog_block(local_customers, skus, mcp=order_tool() == "mcp")
+                catalog_block(
+                    local_customers, skus, mcp=order_tool() == "mcp", data=data_tools_on()
+                )
                 if order_tool() in ("slate", "mcp")
                 else None
             ),

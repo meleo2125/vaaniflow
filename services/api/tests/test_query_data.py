@@ -577,3 +577,13 @@ def test_a_hallucinated_data_call_is_unavailable_while_the_switch_is_off(
     assert dispatch(engine, call, evidence)["ok"] is False
     monkeypatch.setenv("DATA_TOOLS", "on")
     assert dispatch(engine, call, evidence)["ok"] is True
+
+
+def test_the_route_list_says_it_is_not_every_retailer_only_when_the_tools_are_on() -> None:
+    from app.agent.prompt import catalog_block
+
+    customers = [{"customer_id": "C-001", "name": "Sharma General Store", "aliases": []}]
+    off = catalog_block(customers, [])
+    on = catalog_block(customers, [], data=True)
+    assert "NOT every retailer" not in off and "NOT every retailer" in on
+    assert "query_data" in on and "C-001" in on
