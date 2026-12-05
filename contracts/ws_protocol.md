@@ -28,7 +28,7 @@ Two frame types on the same socket:
 | `draft.update` | `{draft}` | full draft object (see below). Sent after every draft change. |
 | `slot.flag` | `{slot, reason, options?}` | low-confidence or ambiguous slot to highlight. |
 | `approval.update` | `{approval_id, status}` | `pending` / `approved` / `rejected`. |
-| `order.update` | `{order_id, status}` | `confirmed` / `undone` / `pending_approval` / `rejected`. May arrive for an earlier order after the rep has started another draft: the owner's answer can come at any time while the session is open, and the order is then committed or rejected by the engine. |
+| `order.update` | `{order_id, status}` | `confirmed` / `undone` / `pending_approval` / `rejected`. May arrive for an earlier order after the rep has started another draft, then with `earlier: true` (the client must not stamp the voucher on screen with it): the owner's answer can come at any time while the session is open, and the order is then committed or rejected by the engine. |
 | `latency` | `{first_audio_ms, tool_ms_total}` | after each agent turn. |
 | `state` | `{value}` | `listening` / `thinking` / `speaking` / `reconnecting` / `idle`. |
 | `error` | `{code, message}` | non-fatal errors. |
