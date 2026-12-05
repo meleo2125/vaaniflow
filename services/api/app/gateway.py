@@ -28,6 +28,7 @@ from app.engine.claims import error_message, rep_correction
 from app.engine.confidence import SpeechEvidence
 from app.engine.drafts import OrderEngine
 from app.engine.trace import TraceWriter, conversation_detail
+from app.limits import LIMITS, session_seconds
 from app.mcp.host import McpToolHost
 from app.mcp.server import ALLOW
 from app.packs import load_pack
@@ -41,9 +42,8 @@ ROUTE = 4
 SUBPROTOCOL = "vaaniflow"
 
 
-def _authorized(ws: WebSocket) -> bool:
-    expected = env_token("DEMO_TOKEN")
-    offered = (
+def _offered(ws: WebSocket) -> tuple[str, ...]:
+    return (
         ws.headers.get("x-demo-token", ""),
         ws.query_params.get("token", ""),
         *(
@@ -52,9 +52,32 @@ def _authorized(ws: WebSocket) -> bool:
             if protocol.startswith(f"{SUBPROTOCOL}.")
         ),
     )
+
+
+def _matches(ws: WebSocket, name: str) -> bool:
+    expected = env_token(name)
     return bool(
-        expected and any(compare_digest(expected.encode(), token.encode()) for token in offered)
+        expected
+        and any(compare_digest(expected.encode(), token.encode()) for token in _offered(ws))
     )
+
+
+def _authorized(ws: WebSocket) -> bool:
+    """DEMO_TOKEN, or the public session token the web page carries (D-95)."""
+    return _matches(ws, "DEMO_TOKEN") or _matches(ws, "PUBLIC_SESSION_TOKEN")
+
+
+def _is_public(ws: WebSocket) -> bool:
+    """Opened with the public token alone: these sessions are limited."""
+    return _matches(ws, "PUBLIC_SESSION_TOKEN") and not _matches(ws, "DEMO_TOKEN")
+
+
+def _client_address(ws: WebSocket) -> str:
+    """Cloud Run appends the real client address last in X-Forwarded-For."""
+    forwarded = ws.headers.get("x-forwarded-for", "")
+    if forwarded:
+        return forwarded.split(",")[-1].strip() or "unknown"
+    return ws.client.host if ws.client else "unknown"
 
 
 def missing_setting() -> str | None:
@@ -482,10 +505,16 @@ async def rep_socket(ws: WebSocket) -> None:
         )
         await ws.close(code=1011)
         return
+    public = _is_public(ws)
+    if public and (refusal := LIMITS.admit(_client_address(ws))):
+        await _error(ws, "INVALID_STATE", refusal)
+        await ws.close(code=1013)
+        return
     client: Client | None = None
     traces: TraceWriter | None = None
     bridge: ApprovalBridge | None = None
     engine: OrderEngine | None = None
+    time_limit = asyncio.timeout(session_seconds() if public else None)
     try:
         start = await _frame(ws)
         if start.get("type") != "start" or start.get("pack") != PACK or start.get("rep_id") != REP:
@@ -546,7 +575,7 @@ async def rep_socket(ws: WebSocket) -> None:
         connection = (
             open_live(model, pack, prompt, voice=True) if voice else open_live(model, pack, prompt)
         )
-        async with connection as live:
+        async with time_limit, connection as live:
             await ws.send_json(
                 {"type": "session.ready", "session_id": session_id, "model": model, "pack": PACK}
             )
@@ -560,6 +589,20 @@ async def rep_socket(ws: WebSocket) -> None:
         await ws.close()
     except WebSocketDisconnect:
         pass
+    except TimeoutError as error:
+        if not time_limit.expired():
+            logger.warning("Rep session ended (%s: %s)", type(error).__name__, str(error)[:200])
+        try:
+            await _error(
+                ws,
+                "INVALID_STATE" if time_limit.expired() else "INTERNAL_ERROR",
+                "The demo session time limit was reached. Start a new session."
+                if time_limit.expired()
+                else "The rep session disconnected.",
+            )
+            await ws.close(code=1000 if time_limit.expired() else 1011)
+        except (WebSocketDisconnect, RuntimeError):
+            pass
     except Exception as error:
         logger.warning("Rep session ended (%s: %s)", type(error).__name__, str(error)[:200])
         try:
@@ -568,6 +611,8 @@ async def rep_socket(ws: WebSocket) -> None:
         except (WebSocketDisconnect, RuntimeError):
             pass
     finally:
+        if public:
+            LIMITS.release()
         if bridge is not None:
             bridge.close()
         if engine is not None:

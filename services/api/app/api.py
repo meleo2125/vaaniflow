@@ -65,6 +65,8 @@ async def web_config() -> dict[str, str]:
         config["apiKey"] = key
     if demo_approval():
         config["demoApproval"] = "true"
+    if public := env_token("PUBLIC_SESSION_TOKEN"):
+        config["sessionToken"] = public  # public by design: opens limited rep sessions only (D-95)
     return config
 
 

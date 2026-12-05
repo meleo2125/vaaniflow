@@ -6,6 +6,7 @@ import type { Approval, PlacedOrder } from '../components/DraftCard'
 import { parseDraft } from '../draft'
 import { LanguageSelect, useI18n } from '../i18n'
 import type { Key } from '../i18n/strings'
+import { webConfig } from '../firestore'
 import { connectTarget } from '../session'
 import { useDemoApproval, useJourney } from '../useSession'
 import type { Draft } from '../draft'
@@ -76,7 +77,12 @@ export default function Rep() {
       }
     }
     const id = crypto.randomUUID()
-    const target = connectTarget(import.meta.env.VITE_DEMO_TOKEN)
+    const config = await webConfig()
+    const pageToken =
+      typeof config === 'object' && config !== null && 'sessionToken' in config
+        ? String((config as { sessionToken: unknown }).sessionToken)
+        : undefined
+    const target = connectTarget(import.meta.env.VITE_DEMO_TOKEN, pageToken)
     const url = new URL(target.path, window.location.href)
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
     url.search = new URLSearchParams({ session_id: id, rep_id: REP, pack: PACK }).toString()
