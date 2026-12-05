@@ -172,12 +172,10 @@ export default function Rep() {
             <img src="/logo-mark.svg" alt="" width="72" height="72" />
             <h1>Take an order by voice</h1>
             <p>Say what the retailer wants. VaaniFlow builds the voucher, checks credit and stock, and asks the owner only when it has to.</p>
-            <div className="welcome-actions">
-              <button type="button" className="btn primary large" onClick={() => void connect('voice')}>
-                <MicIcon /> Start voice session
-              </button>
-              <button type="button" className="btn large" onClick={() => void connect('typed')}>Type instead</button>
-            </div>
+            <button type="button" className="btn primary hero" onClick={() => void connect('voice')}>
+              <MicIcon /> Start voice session
+            </button>
+            <button type="button" className="text-btn" onClick={() => void connect('typed')}>Type instead</button>
             <label className="check">
               <input type="checkbox" checked={holdToTalk} onChange={event => setHoldToTalk(event.target.checked)} />
               Hold-to-talk (for a noisy room)
@@ -209,7 +207,6 @@ export default function Rep() {
             <h2>Conversation</h2>
             <div className="rep-actions">
               <Link to={`/trace?session=${sessionId}`} target="_blank" rel="noreferrer">Open trace</Link>
-              <button className="btn" onClick={disconnect}>End session</button>
             </div>
           </div>
           <ol className="chat" ref={chat} aria-label="Messages" aria-live="polite">
@@ -220,7 +217,10 @@ export default function Rep() {
           </ol>
           <div className="dock">
             {mode === 'voice' ? (
-              <div className="voice-panel">
+              <div className="controls">
+                <button type="button" className="icon-btn" onClick={disconnect} aria-label="End session" title="End session">
+                  <CloseIcon />
+                </button>
                 {holdToTalk && phase !== 'connecting' ? (
                   <button type="button" className="mic talk" aria-pressed={pressed}
                     onPointerDown={(event: PointerEvent<HTMLButtonElement>) => {
@@ -239,14 +239,16 @@ export default function Rep() {
                 ) : (
                   <div className="mic" data-hearing={voiceStatus === 'Hearing you'} aria-hidden="true"><MicIcon /></div>
                 )}
-                <p className="voice-status" role="status">{voiceStatus}</p>
-                {firstAudio !== null && <p className="hint">First audio {firstAudio} ms after you stopped.</p>}
+                <span aria-hidden="true" />
               </div>
             ) : (
               <form onSubmit={send}>
                 <div className="field">
                   <label htmlFor="rep-message">Type an order or a reply</label>
                   <div className="message-form">
+                    <button type="button" className="icon-btn" onClick={disconnect} aria-label="End session" title="End session">
+                      <CloseIcon />
+                    </button>
                     <input id="rep-message" value={draft} placeholder="Sharma ji 5 bag 10 kilo atta"
                       onChange={event => setDraft(event.target.value)} disabled={phase !== 'ready'} />
                     <button type="submit" className="btn primary" disabled={phase !== 'ready' || !draft.trim()}>Send</button>
@@ -254,13 +256,23 @@ export default function Rep() {
                 </div>
               </form>
             )}
-            {phase === 'connecting' && <p className="feedback" role="status">Connecting…</p>}
+            {mode === 'voice' && <p className="voice-status" role="status">{voiceStatus}</p>}
+            {mode === 'voice' && firstAudio !== null && <p className="hint">First audio {firstAudio} ms after you stopped.</p>}
+            {phase === 'connecting' && mode === 'typed' && <p className="feedback" role="status">Connecting…</p>}
             {phase === 'thinking' && mode === 'typed' && <p className="feedback" role="status">Waiting for a reply…</p>}
             {error && <p className="feedback" role="alert">{error}</p>}
           </div>
         </aside>
       )}
     </section>
+  )
+}
+
+function CloseIcon() {
+  return (
+    <svg className="mic-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+      <path d="M6 6l12 12M18 6L6 18" />
+    </svg>
   )
 }
 
