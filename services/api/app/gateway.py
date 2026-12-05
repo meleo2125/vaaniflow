@@ -22,6 +22,7 @@ from app.agent.prompt import build_prompt, catalog_block
 from app.agent.tools import dispatch_batch, turn_evidence
 from app.agent.voice import VoiceSession, voice_lexicon
 from app.connectors.firestore import FirestoreConnector
+from app.engine import approvals
 from app.engine.claims import error_message, rep_correction
 from app.engine.confidence import SpeechEvidence
 from app.engine.drafts import OrderEngine
@@ -369,30 +370,50 @@ class TypedSession:
         await self.ws.send_json({"type": "state", "value": "listening"})
 
     async def _approval_event(self, event: dict[str, object]) -> None:
+        """The owner answered. The engine has already booked or released the order; say so.
+
+        The rep may have started another order since, so this speaks about the order by its ID
+        and retailer, and marks the order update as earlier when a newer draft is on screen.
+        """
         async with self.lock:
-            draft = self.engine.draft
-            if draft is None or draft.approval_id != event["approval_id"]:
-                return
-            self.shown_readback = None
-            await self.ws.send_json(approval_event(str(event["approval_id"]), str(event["status"])))
-            if event["status"] == "approved":
-                readback = await asyncio.to_thread(self.engine.readback)
-                if readback.ok:
-                    self.shown_readback = (readback.data.draft_id, readback.data.version)
-                    await self._agent_text(
-                        f"Approval aa gaya. {readback.data.speak} Confirm karun?"
-                    )
-                else:
-                    await self._agent_text(
-                        f"Approval aa gaya, par confirm nahi ho sakta: {readback.message}"
-                    )
-            elif event["status"] == "expired":
+            status = str(event["status"])
+            order_id = str(event.get("order_id", ""))
+            order_status = str(event.get("order_status", ""))
+            name = str(event.get("customer", ""))
+            await self.ws.send_json(approval_event(str(event["approval_id"]), status))
+            if order_id and order_status in ("confirmed", "rejected"):
+                update: dict[str, object] = {
+                    "type": "order.update",
+                    "order_id": order_id,
+                    "status": order_status,
+                }
+                if self.engine.draft is not None:
+                    update["earlier"] = True
+                await self.ws.send_json(update)
+            total = int(event.get("total") or 0)
+            if status == "approved" and order_status == "confirmed":
                 await self._agent_text(
-                    "Owner ne 15 minute me jawab nahi diya. Approval expire, order nahi hua."
+                    f"Approval aa gaya. Order {order_id} confirmed, {name}, total Rs {total:,}."
+                )
+            elif status == "approved":
+                await self._agent_text(
+                    f"Approval aa gaya, par order {order_id} ({name}) abhi book nahi hua. "
+                    "Owner ERP me dekh sakte hain."
+                )
+            elif status == "released":
+                await self._agent_text(
+                    f"Order {order_id} ({name}) approve hua tha par book nahi ho paya, "
+                    "isliye release kar diya."
+                )
+            elif status == "expired":
+                minutes = int(approvals.TIMEOUT.total_seconds() // 60)
+                await self._agent_text(
+                    f"Owner ne {minutes} minute me jawab nahi diya. "
+                    f"Order {order_id} ({name}) nahi hua."
                 )
             else:
                 await self._agent_text(
-                    "Owner ne approval reject kar diya. Order nahi hua. Quantity kam karni hai?"
+                    f"Owner ne order {order_id} ({name}) reject kar diya. Order nahi hua."
                 )
 
     async def _pump_approvals(self) -> None:
@@ -499,6 +520,7 @@ async def rep_socket(ws: WebSocket) -> None:
             catalog=(customers, skus),
             notify_owner=owner_sender(loop),
             on_approval=bridge.push,
+            language=start.get("language", "en"),
         )
         local_customers = [row for row in customers if row.get("route") == ROUTE]
         route_customers = ", ".join(str(row["name"]) for row in local_customers)

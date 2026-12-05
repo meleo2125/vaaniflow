@@ -11,14 +11,17 @@ import os
 import threading
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
+from time import monotonic
 from typing import TYPE_CHECKING, Literal
 
 from firebase_admin.firestore import Client, Transaction, transactional
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.engine.catalog import Customer, Sku
+from app.engine.commit import commit_approved
 from app.engine.policy import OrderPolicy, highest_tier
 from app.engine.trace import TraceSink, best_effort, emit
+from app.packs import load_pack
 from app.tool_models import ApprovalReason, ValidationIssue
 
 if TYPE_CHECKING:
@@ -31,7 +34,7 @@ logger = logging.getLogger(__name__)
 # on another project, so the demo counter starts here.
 FIRST_APPROVAL_NUMBER = 7
 FIRST_ORDER_NUMBER = 1042
-TIMEOUT = timedelta(minutes=15)  # pack approval.timeout_minutes
+TIMEOUT = timedelta(minutes=load_pack("distributor_orders").approval.timeout_minutes)
 
 _OWNER_REASONS = {
     "CREDIT_LIMIT_EXCEEDED": "credit limit exceeded",
@@ -124,10 +127,20 @@ def request_approval(
     reason: ApprovalReason,
     now: datetime,
     order_key: str,
+    language: str = "en",
 ) -> tuple[str, str | None, str | None]:
     """Return (code, approval_id, order_id). Codes: OK, IDEMPOTENT_REPLAY or a failure."""
     return _request(
-        client.transaction(), client, draft, policy, session_id, rep_id, reason, now, order_key
+        client.transaction(),
+        client,
+        draft,
+        policy,
+        session_id,
+        rep_id,
+        reason,
+        now,
+        order_key,
+        language,
     )
 
 
@@ -142,6 +155,7 @@ def _request(
     reason: ApprovalReason,
     now: datetime,
     order_key: str,
+    language: str,
 ) -> tuple[str, str | None, str | None]:
     idem = client.collection("idempotency").document(approval_key(order_key))
     existing = idem.get(transaction=transaction).to_dict()
@@ -229,6 +243,7 @@ def _request(
             "session_id": session_id,
             "draft_id": draft.id,
             "draft_version": draft.version,
+            "language": language,
             "created_at": now,
         },
     )
@@ -267,7 +282,10 @@ def resolve_approval(
     client: Client | None = None,
     now: datetime | None = None,
 ) -> str:
-    """Apply the owner's decision once. Returns OK, ALREADY_RESOLVED, EXPIRED or NOT_FOUND."""
+    """Apply the owner's decision once. Returns OK, ALREADY_RESOLVED, EXPIRED or NOT_FOUND.
+
+    An approval books the held order at once, whether or not the rep's session is still open.
+    """
     client = client or _shared_client()
     now = now or datetime.now(UTC)
     code, status, session_id = _resolve(
@@ -279,8 +297,68 @@ def resolve_approval(
     )
     if code in ("OK", "EXPIRED"):
         _trace(session_id, approval_id, status, via)
-        _notify({"approval_id": approval_id, "status": status, "via": via})
+        _notify(
+            {"approval_id": approval_id, "status": status, "via": via}
+            | _book(client, approval_id, session_id, status, now)
+        )
+    elif code == "ALREADY_RESOLVED" and status == "approved" and decision == "approve":
+        # The owner tapped again because the first booking failed (stock, hold, outage). Booking
+        # is idempotent, so try once more; a tap on an order that is already booked does nothing.
+        order_id = (get_approval(client, approval_id) or {}).get("order_id", "")
+        held = (client.collection("orders").document(str(order_id)).get().to_dict() or {}).get(
+            "status"
+        ) == "pending_approval"
+        if held:
+            info = _book(client, approval_id, session_id, "approved", now)
+            if info["order_status"] == "confirmed":
+                _notify({"approval_id": approval_id, "status": "approved", "via": via} | info)
+                return "OK"
     return code
+
+
+def _book(
+    client: Client, approval_id: str, session_id: object, status: str, now: datetime
+) -> dict[str, object]:
+    """Commit the order an approval was waiting for and say what happened to it."""
+    approval = get_approval(client, approval_id) or {}
+    order_id = str(approval.get("order_id", ""))
+    if status == "approved":
+        started = monotonic()
+        try:
+            code, _ = commit_approved(client, _policy(), approval_id, now=now)
+        except Exception as error:
+            logger.warning("Booking %s failed (%s)", order_id, type(error).__name__)
+            code = "INTERNAL_ERROR"
+        if isinstance(session_id, str):
+            best_effort(trace_sink or emit)(
+                session_id,
+                "commit",
+                "rule",
+                "approval_commit",
+                "ok" if code in ("OK", "IDEMPOTENT_REPLAY") else "error",
+                int((monotonic() - started) * 1000),
+                {"order_id": order_id, "approval_id": approval_id, "code": code},
+            )
+        if code not in ("OK", "IDEMPOTENT_REPLAY"):
+            logger.warning("Approved order %s was not booked (%s)", order_id, code)
+    order = client.collection("orders").document(order_id).get().to_dict() or {}
+    customer = client.collection("customers").document(str(order.get("customer_id"))).get()
+    return {
+        "order_id": order_id,
+        "order_status": order.get("status", "missing"),
+        "total": order.get("total", 0),
+        "customer": (customer.to_dict() or {}).get("name", ""),
+    }
+
+
+_cached_policy: OrderPolicy | None = None
+
+
+def _policy() -> OrderPolicy:
+    global _cached_policy
+    if _cached_policy is None:
+        _cached_policy = OrderPolicy(load_pack("distributor_orders"))
+    return _cached_policy
 
 
 def expire_approval(
@@ -289,12 +367,17 @@ def expire_approval(
     """Reject a pending approval that passed its timeout and release its reservation."""
     client = client or _shared_client()
     now = now or datetime.now(UTC)
-    code, _, session_id = _resolve(
+    code, status, session_id = _resolve(
         client.transaction(), client, approval_id, "reject", "timeout", now
     )
     if code == "OK":
-        _trace(session_id, approval_id, "expired", "timeout")
-        _notify({"approval_id": approval_id, "status": "expired", "via": "timeout"})
+        # `released`: the owner had approved but the order never booked, so it is let go.
+        outcome = "released" if status == "released" else "expired"
+        _trace(session_id, approval_id, outcome, "timeout")
+        _notify(
+            {"approval_id": approval_id, "status": outcome, "via": "timeout"}
+            | _book(client, approval_id, session_id, outcome, now)
+        )
     return code
 
 
@@ -322,10 +405,15 @@ def _resolve(
     if approval is None:
         return "NOT_FOUND", "missing", None
     session_id = approval.get("session_id")
-    withdrawable = via in ("superseded", "timeout") and approval["status"] == "approved"
+    order_ref = client.collection("orders").document(approval["order_id"])
+    still_held = (order_ref.get(transaction=transaction).to_dict() or {}).get(
+        "status"
+    ) == "pending_approval"
+    withdrawable = (
+        via in ("superseded", "timeout") and approval["status"] == "approved" and still_held
+    )
     if approval["status"] != "pending" and not withdrawable:
         return "ALREADY_RESOLVED", approval["status"], session_id
-    order_ref = client.collection("orders").document(approval["order_id"])
     due = now - approval["created_at"] > TIMEOUT
     approve = decision == "approve" and not due
     if approve:
@@ -341,10 +429,15 @@ def _resolve(
         for line in order.get("lines", [])
     }
     skus = {sku_id: ref.get(transaction=transaction).to_dict() for sku_id, ref in sku_refs.items()}
-    transaction.update(
-        approval_ref,
-        {"status": "rejected", "resolved_at": now, "resolved_via": "timeout" if due else via},
-    )
+    was_approved = approval["status"] == "approved"
+    if was_approved:
+        # The owner's approval stays on record; only the unbooked order is let go.
+        transaction.update(approval_ref, {"released_at": now})
+    else:
+        transaction.update(
+            approval_ref,
+            {"status": "rejected", "resolved_at": now, "resolved_via": "timeout" if due else via},
+        )
     if not holding:
         # The order already left pending_approval: only the approval record changes.
         return (
@@ -375,4 +468,4 @@ def _resolve(
         )
     if due and decision == "approve":
         return "EXPIRED", "expired", session_id
-    return "OK", "rejected", session_id
+    return "OK", "released" if was_approved else "rejected", session_id

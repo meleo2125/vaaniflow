@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from google.genai import errors as genai_errors
 from pydantic import BaseModel, Field
 
+from app.connectors import wa_followup
 from app.engine import approvals
 from app.engine.seed import commit_seed
 from app.tokens import env_token
@@ -61,6 +62,8 @@ async def resolve(approval_id: str, body: Resolution) -> JSONResponse:
     code = await asyncio.to_thread(
         approvals.resolve_approval, approval_id, body.decision, via="erp"
     )
+    if code in ("OK", "EXPIRED"):
+        await wa_followup.announce(approval_id)
     content = {"code": code} | ({"decision": body.decision} if code == "OK" else {})
     return JSONResponse(content, status_code=_STATUS[code])
 

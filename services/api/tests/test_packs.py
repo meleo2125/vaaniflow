@@ -30,7 +30,7 @@ def test_load_distributor_policy_and_lexicon() -> None:
     duplicate_rule = next(rule for rule in pack.validation_rules if rule.id == "P-DUP")
     assert duplicate_rule.tier == "T2"
     assert duplicate_rule.params == {"minutes": 30}
-    assert pack.approval.timeout_minutes == 15
+    assert pack.approval.timeout_minutes == 120
     assert pack.confidence.reask_below == 0.70
     assert "बोरी" in pack.lexicon["units"]["bag"]
     assert pack.lexicon["numbers"]["max_qty_per_line"] == 500

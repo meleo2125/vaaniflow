@@ -290,3 +290,46 @@ def _commit(
     transaction.update(customer_ref, {"outstanding": credit.projected})
     transaction.create(idem, {"order_id": order.id, "created_at": now})
     return "OK", order.id
+
+
+def commit_approved(
+    client: Client, policy: OrderPolicy, approval_id: str, *, now: datetime
+) -> tuple[str, str | None]:
+    """Book the order an owner approved, with no rep in the loop.
+
+    The order was validated and held when the approval was requested, and the owner's tap is the
+    human gate, so the rep's read-back and yes are not asked for again. The same transaction as
+    a rep commit runs, against the same idempotency key, so a repeat books nothing twice.
+    """
+    from app.engine.confidence import SpeechEvidence
+    from app.engine.drafts import Draft
+    from app.tool_models import OrderLine
+
+    approval = client.collection("approvals").document(approval_id).get().to_dict() or {}
+    held = client.collection("orders").document(str(approval.get("order_id"))).get().to_dict()
+    if held is None or approval.get("status") != "approved":
+        return "NOT_FOUND" if held is None else "INVALID_STATE", None
+    draft = Draft(
+        id=str(approval["draft_id"]),
+        version=int(approval["draft_version"]),
+        customer_id=str(held["customer_id"]),
+        lines=[OrderLine.model_validate(line) for line in held["lines"]],
+        customer_evidence=SpeechEvidence(),
+        sku_evidence={},
+        qty_evidence={},
+        approval_id=approval_id,
+    )
+    code, order_id = _commit(
+        client.transaction(),
+        client,
+        draft,
+        policy,
+        str(approval["session_id"]),
+        str(approval["requested_by"]),
+        now,
+        str(held["idempotency_key"]),
+        None,
+    )
+    if order_id is not None and code in ("OK", "IDEMPOTENT_REPLAY"):
+        client.collection("approvals").document(approval_id).update({"committed_at": now})
+    return code, order_id

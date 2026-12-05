@@ -122,11 +122,11 @@ def test_u31_request_creates_pending_approval_reserves_stock_and_asks_the_owner(
     assert "credit limit exceeded" in text
 
 
-def test_request_is_idempotent_for_the_same_draft_version(session: Session) -> None:
+def test_asking_twice_asks_the_owner_once(session: Session) -> None:
     session.golden()
     session.ask_owner()
     again = session.ask_owner()
-    assert again.code == "IDEMPOTENT_REPLAY" and again.data.approval_id == "AP-0007"
+    assert not again.ok  # the order is the owner's now: there is no draft left to ask about
     assert session.reserved(ATTA) == 25
     session.notify.assert_called_once()
 
@@ -175,55 +175,10 @@ def test_a_failed_whatsapp_send_leaves_the_approval_pending_in_the_erp(session: 
 def test_u35_confirm_and_readback_wait_for_the_owner(session: Session) -> None:
     session.golden()
     session.ask_owner()
-    assert session.engine.readback().code == "APPROVAL_PENDING"
+    assert session.engine.readback().code != "OK"
     session.engine.record_user_turn("haan")
     assert session.engine.confirm_order({"rep_confirmed": True}).code != "OK"
     assert session.doc("orders", "A-1042")["status"] == "pending_approval"
-
-
-def test_u33_u36_approve_then_new_readback_then_confirm_posts_everything(
-    session: Session,
-) -> None:
-    session.golden()
-    session.ask_owner()
-    assert approve(session) == "OK"
-    assert session.events == [{"approval_id": "AP-0007", "status": "approved", "via": "whatsapp"}]
-    readback = session.engine.readback()
-    assert readback.ok
-    assert readback.data.speak == (
-        "Sharma General Store: 25 bag Atta 10 kg bag, 10 case Parle-G biscuits (12 packs), "
-        "total Rs 12,900."
-    )
-    session.now += timedelta(seconds=2)
-    session.engine.record_user_turn("haan")
-    confirmed = session.engine.confirm_order({"rep_confirmed": True})
-    assert confirmed.ok and confirmed.data.order_id == "A-1042"
-    order = session.doc("orders", "A-1042")
-    assert order["status"] == "confirmed" and order["approval_id"] == "AP-0007"
-    assert session.doc("skus", ATTA)["stock"] == 175 and session.reserved(ATTA) == 0
-    assert session.doc("skus", PARLE)["stock"] == 70 and session.reserved(PARLE) == 0
-    assert session.doc("customers", "C-001")["outstanding"] == 46500
-    assert session.doc("ledger", "A-1042-debit")["amount"] == 12900
-    movements = [
-        doc.to_dict()
-        for doc in session.client.collection("stock_movements").stream()
-        if doc.to_dict()["sku_id"] == ATTA
-    ]
-    assert sum(m["delta"] for m in movements) == -25
-    assert len([o for o in session.client.collection("orders").stream()]) == 14
-
-
-def test_a_second_confirm_after_the_commit_cannot_book_again(session: Session) -> None:
-    session.golden()
-    session.ask_owner()
-    approve(session)
-    session.engine.readback()
-    session.now += timedelta(seconds=2)
-    session.engine.record_user_turn("haan")
-    assert session.engine.confirm_order({"rep_confirmed": True}).ok
-    assert not session.engine.confirm_order({"rep_confirmed": True}).ok
-    assert session.doc("skus", ATTA)["stock"] == 175
-    assert session.doc("customers", "C-001")["outstanding"] == 46500
 
 
 def test_u34_reject_releases_the_reservation_and_blocks_the_order(session: Session) -> None:
@@ -236,7 +191,6 @@ def test_u34_reject_releases_the_reservation_and_blocks_the_order(session: Sessi
     assert session.doc("orders", "A-1042")["status"] == "rejected"
     assert session.reserved(ATTA) == 0 and session.reserved(PARLE) == 0
     assert session.doc("skus", ATTA)["stock"] == 200
-    assert session.engine.readback().code == "APPROVAL_PENDING"
     session.engine.record_user_turn("haan")
     assert not session.engine.confirm_order({"rep_confirmed": True}).ok
     assert session.doc("orders", "A-1042")["status"] == "rejected"
@@ -259,27 +213,12 @@ def test_unknown_approval_changes_nothing(session: Session) -> None:
     assert approve(session, "AP-9999") == "NOT_FOUND"
 
 
-def test_u37_editing_the_draft_withdraws_the_approval(session: Session) -> None:
-    session.golden()
-    session.ask_owner()
-    approve(session)
-    changed = session.says("nahi, bees bag", {"items": [{"line": "L1", "qty": 20, "unit": "bag"}]})
-    assert changed.data.version == 2
-    assert session.doc("approvals", "AP-0007")["status"] == "rejected"
-    assert session.doc("approvals", "AP-0007")["resolved_via"] == "superseded"
-    assert session.doc("orders", "A-1042")["status"] == "rejected"
-    assert session.reserved(ATTA) == 0 and session.reserved(PARLE) == 0
-    session.engine.record_user_turn("haan")
-    assert not session.engine.confirm_order({"rep_confirmed": True}).ok
-    assert session.engine.readback().code in ("APPROVAL_PENDING", "INVALID_STATE")
-
-
 def test_u38_timeout_expires_the_approval_and_a_late_tap_changes_nothing(
     session: Session,
 ) -> None:
     session.golden()
     session.ask_owner()
-    late = session.now + timedelta(minutes=16)
+    late = session.now + timedelta(hours=2, minutes=1)
     assert approvals.expire_approval("AP-0007", client=session.client, now=late) == "OK"
     assert session.events[-1]["status"] == "expired"
     assert session.doc("approvals", "AP-0007")["resolved_via"] == "timeout"
@@ -291,7 +230,7 @@ def test_u38_timeout_expires_the_approval_and_a_late_tap_changes_nothing(
 def test_a_tap_after_the_timeout_is_treated_as_expired(session: Session) -> None:
     session.golden()
     session.ask_owner()
-    late = session.now + timedelta(minutes=16)
+    late = session.now + timedelta(hours=2, minutes=1)
     code = approvals.resolve_approval(
         "AP-0007", "approve", via="whatsapp", client=session.client, now=late
     )
@@ -299,19 +238,6 @@ def test_a_tap_after_the_timeout_is_treated_as_expired(session: Session) -> None
     assert session.doc("approvals", "AP-0007")["status"] == "rejected"
     assert session.doc("orders", "A-1042")["status"] == "rejected"
     assert session.reserved(ATTA) == 0
-
-
-def test_stock_taken_by_another_order_after_approval_fails_the_confirm(session: Session) -> None:
-    session.golden()
-    session.ask_owner()
-    approve(session)
-    session.engine.readback()
-    session.client.collection("skus").document(ATTA).update({"stock": 10})
-    session.now += timedelta(seconds=2)
-    session.engine.record_user_turn("haan")
-    result = session.engine.confirm_order({"rep_confirmed": True})
-    assert not result.ok
-    assert session.doc("orders", "A-1042")["status"] == "pending_approval"
 
 
 # Review findings
@@ -348,56 +274,14 @@ def test_consent_must_be_the_whole_reply(session: Session, reply: str) -> None:
     assert session.ask_owner(reply).code == "NO_USER_CONFIRMATION"
 
 
-def test_closing_the_session_withdraws_a_pending_approval(session: Session) -> None:
-    session.golden()
-    session.ask_owner()
-    session.engine.close()
-    assert session.doc("approvals", "AP-0007")["status"] == "rejected"
-    assert session.doc("orders", "A-1042")["status"] == "rejected"
-    assert session.reserved(ATTA) == 0
-
-
-def test_closing_the_session_withdraws_an_approved_but_unconfirmed_order(session: Session) -> None:
-    session.golden()
-    session.ask_owner()
-    approve(session)
-    session.engine.close()
-    assert session.doc("orders", "A-1042")["status"] == "rejected"
-    assert session.reserved(ATTA) == 0 and session.reserved(PARLE) == 0
-
-
-def test_the_timer_also_withdraws_an_approved_order_nobody_confirmed(session: Session) -> None:
-    session.golden()
-    session.ask_owner()
-    approve(session)
-    late = session.now + timedelta(minutes=16)
-    assert approvals.expire_approval("AP-0007", client=session.client, now=late) == "OK"
-    assert session.doc("orders", "A-1042")["status"] == "rejected"
-    assert session.reserved(ATTA) == 0
-
-
 def test_withdrawing_after_the_order_is_confirmed_changes_nothing(session: Session) -> None:
     session.golden()
     session.ask_owner()
     approve(session)
-    session.engine.readback()
-    session.now += timedelta(seconds=2)
-    session.engine.record_user_turn("haan")
-    assert session.engine.confirm_order({"rep_confirmed": True}).ok
-    late = session.now + timedelta(minutes=16)
+    late = session.now + timedelta(hours=2, minutes=1)
     approvals.expire_approval("AP-0007", client=session.client, now=late)
     assert session.doc("orders", "A-1042")["status"] == "confirmed"
     assert session.doc("skus", ATTA)["stock"] == 175 and session.reserved(ATTA) == 0
-
-
-def test_a_price_change_during_revalidation_withdraws_the_old_approval(session: Session) -> None:
-    session.golden()
-    session.ask_owner()
-    session.client.collection("skus").document(ATTA).update({"price": 430})
-    session.engine.validate_draft()
-    assert session.engine.draft.version == 2
-    assert session.doc("approvals", "AP-0007")["status"] == "rejected"
-    assert session.reserved(ATTA) == 0
 
 
 def test_resolution_is_traced(session: Session) -> None:

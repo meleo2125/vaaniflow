@@ -29,11 +29,11 @@ LINES = [
     "Sharma ji ke yahan 8 bag das kilo atta aur 10 case Parle-G likh do.",
     "Nahi, atta 25 bag.",
     "Haan, maang lo.",
-    "Haan.",
     "Wapas karo.",
 ]
 SKUS = {"SKU-ATTA-10": "atta", "SKU-PARLEG-12": "parle"}
 READBACK = "Confirm karun?"
+APPROVED = "Approval aa gaya"  # the engine books the order on the owner's tap: no second yes
 APPROVAL_SPEAKS_WITHIN_MS = 3000  # docs/TEST_PLAN.md section 4, item 4
 
 type Check = dict[str, Any]
@@ -195,7 +195,7 @@ async def run(
             return (
                 bool(decided_at)
                 and event["type"] == "transcript.agent"
-                and READBACK in event["text"]
+                and APPROVED in event["text"]
             )
 
         await read_until(ws, after, waited, decided_then_spoken, owner_timeout)
@@ -203,14 +203,10 @@ async def run(
         spoke = round((perf_counter() - decided_at[0]) * 1000)
         checks.append(check("approval_decision", status == "approved", status))
         checks.append(
-            check("readback_after_approval_ms", spoke <= APPROVAL_SPEAKS_WITHIN_MS, spoke)
+            check("agent_speaks_after_approval_ms", spoke <= APPROVAL_SPEAKS_WITHIN_MS, spoke)
         )
 
-        fourth = await say(ws, LINES[3], timeout)
-        turns.append(fourth)
-        confirmed = next(
-            (e for e in fourth.all("order.update") if e["status"] == "confirmed"), None
-        )
+        confirmed = next((e for e in after.all("order.update") if e["status"] == "confirmed"), None)
         checks.append(
             check("order_confirmed", confirmed is not None, confirmed and confirmed["order_id"])
         )
@@ -225,9 +221,9 @@ async def run(
         )
         checks.append(stock_check("stock_after_commit", await measure(probe), expected))
 
-        fifth = await say(ws, LINES[4], timeout)
-        turns.append(fifth)
-        undone = next((e for e in fifth.all("order.update") if e["status"] == "undone"), None)
+        undo = await say(ws, LINES[3], timeout)
+        turns.append(undo)
+        undone = next((e for e in undo.all("order.update") if e["status"] == "undone"), None)
         checks.append(check("order_undone", undone is not None, undone and undone["order_id"]))
         checks.append(stock_check("stock_after_undo", await measure(probe), before))
     except (TimeoutError, RuntimeError, KeyError, StopIteration) as error:

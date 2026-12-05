@@ -31,5 +31,5 @@ def approval_event(approval_id: str, status: str) -> dict[str, str]:
     return {
         "type": "approval.update",
         "approval_id": approval_id,
-        "status": "rejected" if status == "expired" else status,
+        "status": "rejected" if status in ("expired", "released") else status,
     }

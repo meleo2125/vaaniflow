@@ -1,5 +1,6 @@
 """WhatsApp Cloud API sender and signed approval webhook for SP2."""
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -199,7 +200,11 @@ async def receive_webhook(request: Request) -> dict[str, bool]:
 
     for value in _values(payload):
         for message in _objects(value.get("messages")):
-            _resolve_button(message, received_at)
+            resolved = await asyncio.to_thread(_resolve_button, message, received_at)
+            if resolved:
+                from app.connectors import wa_followup  # imports this module: not at the top
+
+                await wa_followup.announce(resolved)
         # Delivery events never resolve approvals. Keep only failure diagnostics for SP2.
         for status in _objects(value.get("statuses")):
             outbound_id = status.get("id")
@@ -210,31 +215,32 @@ async def receive_webhook(request: Request) -> dict[str, bool]:
     return {"ok": True}
 
 
-def _resolve_button(message: dict[str, Any], received_at: float) -> None:
+def _resolve_button(message: dict[str, Any], received_at: float) -> str | None:
+    """Apply an owner's button tap. Returns the approval ID when this tap decided it."""
     result = _button_reply(message)
     message_id = message.get("id")
     if result is None or not isinstance(message_id, str) or not message_id:
-        return
+        return None
     owner = os.getenv("OWNER_WHATSAPP")
     if not owner:
         logger.warning("WhatsApp button reply ignored because OWNER_WHATSAPP is unset")
-        return
+        return None
     try:
         owner_digits = normalize_phone(owner)
     except WhatsAppError:
         logger.warning("WhatsApp button reply ignored because OWNER_WHATSAPP is invalid")
-        return
+        return None
     if message.get("from") != owner_digits:
         logger.warning("WhatsApp button reply ignored because the sender does not match the owner")
-        return
+        return None
     if message_id in seen_messages:
-        return
+        return None
     approval_id, decision = result
-    # No await between lookup, resolution and recording the message ID.
-    approvals.resolve_approval(approval_id, decision, via="whatsapp")
+    code = approvals.resolve_approval(approval_id, decision, via="whatsapp")
     seen_messages.add(message_id)
     try:
         timestamp = int(message.get("timestamp"))
     except (TypeError, ValueError):
-        return
+        return approval_id if code in ("OK", "EXPIRED") else None
     logger.info("wa_webhook_age_ms %s %d", approval_id, (received_at - timestamp) * 1000)
+    return approval_id if code in ("OK", "EXPIRED") else None

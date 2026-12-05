@@ -317,7 +317,13 @@ def typed_session(monkeypatch: pytest.MonkeyPatch):
         ) as ws,
     ):
         ws.send_json(
-            {"type": "start", "pack": "distributor_orders", "rep_id": "R-01", "device": "test"}
+            {
+                "type": "start",
+                "pack": "distributor_orders",
+                "rep_id": "R-01",
+                "device": "test",
+                "language": "hi",
+            }
         )
         assert ws.receive_json()["type"] == "session.ready"
 

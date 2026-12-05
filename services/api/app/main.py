@@ -1,3 +1,4 @@
+import asyncio
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -8,6 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.routing import Route
 
+from app.agent.approval_bridge import rearm_pending
 from app.api import router as api_router
 from app.connectors.whatsapp import router as whatsapp_router
 from app.gateway import router as gateway_router
@@ -40,6 +42,8 @@ ops_http = McpHttp(
 @asynccontextmanager
 async def lifespan(api: FastAPI) -> AsyncIterator[None]:
     async with mcp_http.lifespan(api), ops_http.lifespan(api):
+        # Approvals outlive sessions and their timers live in this process: pick them up again.
+        await rearm_pending(asyncio.get_running_loop())
         yield
 
 

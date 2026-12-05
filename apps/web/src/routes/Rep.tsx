@@ -25,7 +25,12 @@ export default function Rep() {
   const [phase, setPhase] = useState<Phase>('disconnected')
   const [mode, setMode] = useState<Mode>('typed')
   const [holdToTalk, setHoldToTalk] = useState(false)
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
+  // Once the owner holds an order, the rep's next draft is a new order. Late answers about the
+  // old one must not change the voucher on screen.
+  const handedOver = useRef(false)
+  const currentApproval = useRef<string | null>(null)
+  const retired = useRef(new Set<string>())
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>('connecting')
   const [pressed, setPressed] = useState(false)
   const [firstAudio, setFirstAudio] = useState<number | null>(null)
@@ -89,6 +94,9 @@ export default function Rep() {
     setApproval(null)
     setOrder(null)
     setClaim('')
+    handedOver.current = false
+    currentApproval.current = null
+    retired.current.clear()
     setFirstAudio(null)
     setPressed(false)
     setMode(next)
@@ -96,7 +104,7 @@ export default function Rep() {
     setPhase('connecting')
     // The gateway keys voice on this device name (see gateway.py).
     ws.onopen = () => ws.send(JSON.stringify({
-      type: 'start', pack: PACK, rep_id: REP, device: next === 'voice' ? 'voice-preview' : 'browser',
+      type: 'start', pack: PACK, rep_id: REP, device: next === 'voice' ? 'voice-preview' : 'browser', language: locale,
     }))
     ws.onmessage = (event: MessageEvent<string | ArrayBuffer>) => {
       if (connection.current !== ws) return
@@ -111,8 +119,18 @@ export default function Rep() {
       } else if (message.type === 'state' && message.value === 'thinking') {
         setPhase('thinking')
       } else if (message.type === 'draft.update') {
+        if (handedOver.current) {
+          if (currentApproval.current) retired.current.add(currentApproval.current)
+          handedOver.current = false
+          currentApproval.current = null
+          setApproval(null)
+          setOrder(null)
+        }
         setView(parseDraft(message.draft))
       } else if (message.type === 'approval.update') {
+        if (retired.current.has(message.approval_id)) return
+        currentApproval.current = message.approval_id
+        if (message.status === 'pending') handedOver.current = true
         setApproval({ id: message.approval_id, status: message.status })
       } else if (message.type === 'latency') {
         setFirstAudio(message.first_audio_ms)
@@ -125,7 +143,8 @@ export default function Rep() {
         const who = message.type === 'transcript.user' ? 'you' : 'agent'
         setEntries(current => [...current, { who, text: message.text }])
       } else if (message.type === 'order.update') {
-        setOrder({ id: message.order_id, status: message.status })
+        // `earlier`: an answer about an order the rep has already moved on from.
+        if (!message.earlier) setOrder({ id: message.order_id, status: message.status })
         setEntries(current => [...current, {
           who: 'order', text: '', orderId: message.order_id, status: message.status,
         }])
