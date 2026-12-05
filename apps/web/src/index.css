@@ -335,3 +335,4 @@ tbody tr:hover { background: var(--surface-2); }
 html[lang="hi"] *, html[lang="ta"] * { letter-spacing: normal; }
 html[lang="hi"] body { line-height: 1.6; }
 html[lang="ta"] body { line-height: 1.7; }
+.welcome[data-after-order="true"] { margin-top: var(--s4); }

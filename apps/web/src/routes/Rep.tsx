@@ -21,6 +21,7 @@ const REP = 'R-01'
 export default function Rep() {
   const connection = useRef<WebSocket | null>(null)
   const voice = useRef<VoiceClient | null>(null)
+  const starting = useRef(false)
   const [phase, setPhase] = useState<Phase>('disconnected')
   const [mode, setMode] = useState<Mode>('typed')
   const [holdToTalk, setHoldToTalk] = useState(false)
@@ -46,7 +47,16 @@ export default function Rep() {
   }, [])
 
   async function connect(next: Mode) {
-    if (connection.current) return
+    if (connection.current || starting.current) return
+    starting.current = true
+    try {
+      await open(next)
+    } finally {
+      starting.current = false
+    }
+  }
+
+  async function open(next: Mode) {
     setError(null)
     let client: VoiceClient | null = null
     if (next === 'voice') {
@@ -174,8 +184,8 @@ export default function Rep() {
   return (
     <section className="desk" data-live={live} aria-label="Order desk">
       <div className="stage" data-empty={!live && !view}>
-        {!live && !view && (
-          <div className="welcome">
+        {!live && (
+          <div className="welcome" data-after-order={view !== null}>
             <img src="/logo-mark.svg" alt="" width="72" height="72" />
             <h1>{t('welcome.title')}</h1>
             <p>{t('welcome.body')}</p>
