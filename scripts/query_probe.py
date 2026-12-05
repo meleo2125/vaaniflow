@@ -227,6 +227,126 @@ def build(truth: dict[str, Any], now: datetime) -> list[Question]:
     return qs
 
 
+def build_heldout(truth: dict[str, Any]) -> list[Question]:
+    """Different retailers, phrasings and aggregates. Written before the new tool was designed."""
+    customers, skus, orders = truth["customers"], truth["skus"], truth["orders"]
+    by_name = {c["name"]: cid for cid, c in customers.items()}
+
+    def cid_of(name: str) -> str:
+        return by_name[name]
+
+    def chunk(cid: str) -> str:
+        return str(customers[cid]["address"]).split(",")[0]
+
+    def mine(cid: str) -> list[tuple[str, dict[str, Any]]]:
+        rows = [(oid, o) for oid, o in orders.items() if o["customer_id"] == cid]
+        return sorted(rows, key=lambda pair: (pair[1]["created_at"], pair[0]), reverse=True)
+
+    qs: list[Question] = []
+    for name, ask in (
+        ("Verma Mart", "{n} ka pata kya hai?"),
+        ("Murugan Stores", "{n} kahan hai?"),
+        ("Patel Traders", "What is the address of {n}?"),
+    ):
+        qs.append(Question(f"HF-{name}", "F", ask.format(n=name), [[[chunk(cid_of(name))]]], []))
+    market = [c["name"] for c in customers.values() if c.get("area") == "Market Yard"]
+    qs.append(
+        Question(
+            "HA-market", "A", "Market Yard ke retailers kaun hain?", [[[n] for n in market]], []
+        )
+    )
+    qs.append(
+        Question(
+            "HP-gandhi", "P", "Gandhi Nagar mein kaun pending hai?", [[["Murugan Stores"]]], []
+        )
+    )
+    patel = mine(cid_of("Patel Traders"))[0]
+    items = [
+        [str(skus[x["sku_id"]]["name"]).split()[0]]
+        for x in patel[1]["lines"]
+        if x["sku_id"] in skus
+    ]
+    qs.append(
+        Question(
+            "HL-patel",
+            "L",
+            "Patel Traders ne last time kya mangaya tha?",
+            [[*items, [patel[0], *money_forms(int(patel[1]["total"]))]]],
+            [],
+        )
+    )
+    verma = mine(cid_of("Verma Mart"))[0]
+    qs.append(
+        Question(
+            "HL-verma",
+            "L",
+            "Verma Mart ka aakhri order kitne ka tha?",
+            [[money_forms(int(verma[1]["total"]))]],
+            [],
+        )
+    )
+    confirmed = sum(1 for o in orders.values() if o["status"] == "confirmed")
+    qs.append(
+        Question("HC-confirmed", "C", "Kitne orders confirmed hain?", [[[str(confirmed)]]], [])
+    )
+    low = min(skus.values(), key=lambda sku: int(sku["stock"]))
+    qs.append(
+        Question(
+            "HC-lowstock",
+            "C",
+            "Kaun sa product sabse kam stock mein hai?",
+            [[[str(low["name"]).split()[0], "noodles", "maggi"]]],
+            [],
+        )
+    )
+    gupta = len(mine(cid_of("Gupta Provision")))
+    qs.append(
+        Question(
+            "HC-gupta", "C", "Gupta Provision ne total kitne orders diye?", [[[str(gupta)]]], []
+        )
+    )
+    khan = customers[cid_of("Khan Stores")]
+    qs.append(
+        Question(
+            "HR-limit",
+            "R",
+            "Khan Stores ka credit limit kitna hai?",
+            [[[""]]],
+            money_forms(int(khan["credit_limit"])),
+        )
+    )
+    sharmas = [cid for cid, c in customers.items() if "sharma" in str(c["name"]).lower()]
+    both = [[str(customers[cid]["name"])] for cid in sharmas]
+    qs.append(
+        Question(
+            "HM-sharma",
+            "M",
+            "Sharma ji ka last order kya tha?",
+            [both, [["kaun", "which", "kaunsa", "kaunse", "?"]]],
+            [],
+        )
+    )
+    qs.append(
+        Question(
+            "HS-parle",
+            "S",
+            "Parle-G ka stock kitna hai?",
+            [
+                [
+                    [
+                        str(
+                            int(skus["SKU-PARLEG-12"]["stock"])
+                            - int(skus["SKU-PARLEG-12"].get("reserved", 0))
+                        )
+                    ]
+                ]
+            ],
+            [],
+        )
+    )
+    return qs
+
+
 def passes(q: Question, reply: str) -> bool:
     low = reply.lower()
     if any(bad.lower() in low for bad in q.forbid if bad):
@@ -289,6 +409,7 @@ async def main() -> int:
     )
     parser.add_argument("url")
     parser.add_argument("--project", required=True)
+    parser.add_argument("--set", choices=["base", "heldout"], default="base")
     parser.add_argument("--only", help="comma-separated categories, e.g. F,P")
     parser.add_argument("--json", help="write the full results here")
     args = parser.parse_args()
@@ -302,7 +423,7 @@ async def main() -> int:
             "This data has no address or area on some retailers (seeded before D-92). Reseed first."
         )
         return 2
-    questions = build(truth, datetime.now(UTC))
+    questions = build_heldout(truth) if args.set == "heldout" else build(truth, datetime.now(UTC))
     if args.only:
         wanted = set(args.only.split(","))
         questions = [q for q in questions if q.category in wanted]
