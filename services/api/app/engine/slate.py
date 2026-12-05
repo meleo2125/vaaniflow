@@ -16,8 +16,16 @@ from typing import Literal
 from app.agent.evidence import is_affirmative
 from app.connectors.firestore import Record
 from app.engine.confidence import SpeechEvidence
-from app.engine.disambiguation import Candidate, ResolutionContext, resolve_entity
-from app.engine.matching import contains, mass_unit, measure_unit, phonetic, singular, tokens
+from app.engine.disambiguation import Candidate, Resolution, ResolutionContext, resolve_entity
+from app.engine.matching import (
+    MATCH_GAP,
+    contains,
+    mass_unit,
+    measure_unit,
+    phonetic,
+    singular,
+    tokens,
+)
 from app.packs import ActionPack
 from app.tool_models import EntityRefInput, UpdateItemInput, UpdateOrderInput
 
@@ -190,6 +198,15 @@ def _support(
     return None
 
 
+def _clear_lead(resolution: Resolution) -> bool:
+    """The first match leads the second by a clear margin in how well the words fit. A tie, as for
+    "atta" between three sizes, never counts: the model may not choose for the rep."""
+    top, rest = resolution.ranked[0], resolution.ranked[1:]
+    return resolution.decision == "ask_yes_no" and all(
+        top.text_score - other.text_score >= MATCH_GAP for other in rest
+    )
+
+
 def resolve_ref(
     pack: ActionPack,
     kind: Literal["customer", "sku"],
@@ -216,6 +233,11 @@ def resolve_ref(
     if resolution.decision == "proceed":
         if proven and top.id != ref.id:
             return Resolved(problem="rejected")
+        return Resolved(entity_id=top.id, turn=turn or current)
+    if kind == "sku" and proven and top.id == ref.id and _clear_lead(resolution):
+        # (Products only: a retailer the catalog lacks must still be asked about.)
+        # The model named the product, the rep's own words are in the transcript, and the matcher
+        # puts that same product clearly first. Asking again would only repeat the rep's words.
         return Resolved(entity_id=top.id, turn=turn or current)
     options = tuple(row.candidate.id for row in resolution.ranked[:OPTION_LIMIT])
     return Resolved(options=options, turn=turn or current)

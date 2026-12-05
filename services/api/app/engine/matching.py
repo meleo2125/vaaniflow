@@ -218,6 +218,18 @@ def _rank(
         and word not in joined_forms
     ]
     cutoff = pack.matching.fuzzy_score_cutoff if pack.matching else 0.0
+    unknown: list[str] = []
+    if not customer:
+        # Words nothing in the catalog knows ("chahiye", "Tata") are set aside for products: they
+        # are filler or a brand, not another product. A word the catalog knows but this product
+        # does not own (the "dal" in "atta 10 kg aur dal") still blocks the match.
+        known = {
+            word
+            for record in records
+            for alias in [record["name"], *record["aliases"]]  # type: ignore[union-attr]
+            for word in _forms(pack, split_size(tokens(alias)), customer=False, loose=True)
+        }
+        unknown = [word for word in core if word not in known]
     matches = []
     for record in records:
         aliases = record["aliases"]
@@ -234,6 +246,9 @@ def _rank(
             for word in _forms(pack, words, customer=customer, loose=not customer)
         }
         words_ok = set(core) <= vocabulary  # every distinctive word said is this record's own
+        # With unknown words set aside, the rest must be this record's own, but only to ask.
+        soft_ok = bool(unknown) and {w for w in core if w not in unknown} <= vocabulary
+        sure = COVERED_NAME if words_ok else COVERED_NAME - 0.1
         if sizes and not sizes <= {pair for words in spoken for pair in _size_pairs(words)}:
             continue  # a size was said: only a product sold in that size (number AND unit)
         for words in spoken:
@@ -252,10 +267,10 @@ def _rank(
                 not sizes and len(query_form) == len(form) and not anchors.isdisjoint(form)
             ):  # the same-length typo rule is off with a size: one wrong word must not pass
                 score = max(score, fuzz.ratio(" ".join(query_form), " ".join(form)) / 100)
-            if sizes and words_ok and len(form) > 1 and set(form) <= set(query_form):
+            if sizes and (words_ok or soft_ok) and len(form) > 1 and set(form) <= set(query_form):
                 # Everything the product is called was said, in any order, with filler words
                 # between ("aata 20 kilo ka bag"): as sure as the exact name.
-                score = max(score, COVERED_NAME)
+                score = max(score, sure)
             if customer:
                 meaningful = [word for word in form if word not in ignored]
                 if words_ok and len(meaningful) > 1 and set(meaningful) <= set(query_form):
@@ -264,9 +279,16 @@ def _rank(
         if sizes and len(query_form) > 1:
             # "20kg bag", "25 kg chawal": every word said is one of this product's own words.
             joining = {_loose(word) for word in linking_words(pack)}
-            if {word for word in query_form if word not in joining} <= vocabulary:
-                score = max(score, COVERED_NAME)
-        if core and set(core) <= vocabulary and (sizes or len(query_form) > 1) and extra:
+            said = {word for word in query_form if word not in joining and word not in unknown}
+            if said <= vocabulary and (words_ok or soft_ok):
+                score = max(score, sure)
+        known_core = [word for word in core if word not in unknown]
+        if (
+            known_core
+            and set(known_core) <= vocabulary
+            and (sizes or len(query_form) > 1)
+            and (extra or unknown)
+        ):
             # Every distinctive word said is one of this record's own words; the rest is a
             # count, a unit, "ke yahan" or a shop word. A shop word the record lacks is a doubt.
             # A shop word or honorific the record lacks ("Sharma ji" vs Sharma Kirana) is a doubt.
@@ -275,7 +297,7 @@ def _rank(
                 for word in query_form
                 if (word in shop or word in joined_forms) and word not in vocabulary
             ]
-            score = max(score, COVERED_NAME - (0.1 if strays else 0.0))
+            score = max(score, COVERED_NAME - (0.1 if strays or not words_ok else 0.0))
         if score > cutoff:
             matches.append(
                 Match(record, score, exact, route is not None and record.get("route") == route)
