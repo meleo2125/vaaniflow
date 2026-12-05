@@ -96,7 +96,7 @@ Case: turn 1 "पांच बैग 10 किलो के आटे के", t
 
 I replayed both turns offline through the gateway's own functions (`normalize_voice_numbers`, `is_junk`, `typed_quantities`,
 `pending_quantity`, `pending_product`, `PendingProduct.resolve`) against `seed/skus.json` and the real pack. No model, no
-Firestore, no writes. Script: `/tmp/claude-1000/-home-mukesh--claude-spares-spare-HaHWrm/4b8e391c-f6fc-4649-9646-44017a87b568/scratchpad/trace_turns.py` (scratch, not in the repo). Output, **verified**:
+Firestore, no writes. Script: a scratch script (not in the repo) (scratch, not in the repo). Output, **verified**:
 
 ```
 TURN 1  normalized      : 5 बैग 10 किलो के आटे के
