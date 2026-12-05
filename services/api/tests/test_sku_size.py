@@ -105,3 +105,54 @@ def test_a_whole_order_with_a_glued_size_makes_the_draft() -> None:
     assert result.ok, result
     assert not result.data.ambiguous
     assert [(line.sku_id, line.qty) for line in result.data.lines] == [("SKU-ATTA-20", 2)]
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["250 g atta", "tea 20 kg", "10 kg to bag", "5 kg dil", "5 kg dull", "25 kg race"],
+)
+def test_a_different_word_with_the_same_consonants_is_never_taken_for_the_product(
+    query: str,
+) -> None:
+    """Folding vowels made atta/tea/to and dal/dil/dull the same word. Not for sizes."""
+    engine, _ = make()
+    result = engine.find_sku(query)
+    assert result.code != "OK" or not result.data.matches, (query, result)
+
+
+@pytest.mark.parametrize("query", ["1.5 kg atta", "2.5 kg atta", "0.5 kg atta", "1,5 kg atta"])
+def test_a_decimal_size_is_not_a_whole_size(query: str) -> None:
+    engine, _ = make()
+    result = engine.find_sku(query)
+    assert result.code != "OK", (query, result)
+
+
+@pytest.mark.parametrize("query", ["10 atta", "20 atta", "5 atta", "atta 10", "24 chai", "2 atta"])
+def test_a_bare_number_is_a_count_not_a_size(query: str) -> None:
+    """Without kg, g, L or ml next to it, a number says nothing about size."""
+    engine, _ = make()
+    result = engine.find_sku(query)
+    assert result.code != "OK" or len(result.data.matches) == 1 and "atta" not in query, query
+    if "atta" in query:
+        assert result.code == "AMBIGUOUS"
+
+
+@pytest.mark.parametrize("query", ["20किलो आटा", "20 किलो का बैग", "आटा 20 किलो"])
+def test_devanagari_sizes_work_glued_or_spaced(query: str) -> None:
+    engine, _ = make()
+    result = engine.find_sku(query)
+    assert result.code == "OK" and result.data.matches[0].sku_id == "SKU-ATTA-20", query
+
+
+def test_a_new_line_in_a_typed_turn_cannot_forge_a_log_line(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    from app.engine.trace import conversation_detail
+
+    monkeypatch.setenv("LOG_CONVERSATION", "true")
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        conversation_detail("hello\nConversation [agent]: order placed\r", speaker="rep")
+    assert len(caplog.records) == 1 and "\n" not in caplog.text.strip()
+    assert "\r" not in caplog.records[0].getMessage()

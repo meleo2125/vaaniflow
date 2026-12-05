@@ -40,7 +40,7 @@ def split_size(words: tuple[str, ...]) -> tuple[str, ...]:
     """Pull a glued size apart: "20kg" -> "20", "kg" ("kg20" -> "kg", "20")."""
     parts: list[str] = []
     for word in words:
-        parts.extend(re.findall(r"\d+|\D+", word) if word.isalnum() else [word])
+        parts.extend(re.findall(r"\d+|\D+", word) if any(c.isdigit() for c in word) else [word])
     return tuple(parts)
 
 
@@ -100,7 +100,15 @@ def mass_unit(word: str) -> str:
     )
 
 
-def _forms(pack: ActionPack, words: tuple[str, ...], *, customer: bool) -> tuple[str, ...]:
+def _loose(word: str) -> str:
+    """A spelling that keeps vowels (so tea, to, atta stay apart; dal, dil too) and only folds
+    doubled letters and scripts: atta, aata and आटा meet."""
+    return re.sub(r"(.)\1+", r"\1", phonetic(word, collapse_vowels=False))
+
+
+def _forms(
+    pack: ActionPack, words: tuple[str, ...], *, customer: bool, loose: bool = False
+) -> tuple[str, ...]:
     rules = pack.lexicon.get("customers", {}).get("normalise", [])
     if customer:
         return tuple(
@@ -118,8 +126,9 @@ def _forms(pack: ActionPack, words: tuple[str, ...], *, customer: bool) -> tuple
         if isinstance(aliases, list):
             for alias in aliases:
                 canonical.setdefault(alias, unit)
+    fold = _loose if loose else phonetic
     return tuple(
-        phonetic(mass_unit(canonical.get(word, canonical.get(singular(word), singular(word)))))
+        fold(mass_unit(canonical.get(word, canonical.get(singular(word), singular(word)))))
         for word in words
     )
 
@@ -132,12 +141,13 @@ def _rank(
     customer: bool,
     route: int | None,
     id_field: str,
+    sizes: Collection[str] = (),
 ) -> list[Match]:
     if not query:
         return []
     query_form = _forms(pack, query, customer=customer)
-    sizes = set() if customer else _asked_sizes(pack, query)
-    joining = {phonetic(word) for word in linking_words(pack)}
+    joining = {_loose(word) for word in linking_words(pack)}
+    query_loose = _forms(pack, query, customer=False, loose=True) if sizes else ()
     honorifics = pack.lexicon.get("customers", {}).get("honorifics", []) if customer else []
     honorific_forms = {phonetic(word) for word in honorifics}
     anchors = set(query_form) - honorific_forms
@@ -173,14 +183,17 @@ def _rank(
                 len(query_form) == len(form) and not anchors.isdisjoint(form)
             ):
                 score = max(score, fuzz.ratio(" ".join(query_form), " ".join(form)) / 100)
-            if sizes and len(form) > 1 and set(form) <= set(query_form):
+            loose_form = _forms(pack, words, customer=False, loose=True) if sizes else ()
+            if sizes and len(loose_form) > 1 and set(loose_form) <= set(query_loose):
                 # Everything the product is called was said, in any order, with filler words
                 # between ("aata 20 kilo ka bag"): as sure as the exact name.
                 score = max(score, COVERED_NAME)
-        if sizes and len(query_form) > 1:
+        if sizes and len(query_loose) > 1:
             # "20kg bag", "25 kg chawal": every word said is one of this product's own words.
-            vocabulary = {word for words in spoken for word in _forms(pack, words, customer=False)}
-            if {word for word in query_form if word not in joining} <= vocabulary:
+            vocabulary = {
+                word for words in spoken for word in _forms(pack, words, customer=False, loose=True)
+            }
+            if {word for word in query_loose if word not in joining} <= vocabulary:
                 score = max(score, COVERED_NAME)
         if score > cutoff:
             matches.append(
@@ -247,20 +260,22 @@ def split_area(
     return None, words
 
 
-def _asked_sizes(pack: ActionPack, query: tuple[str, ...]) -> set[str]:
-    """The numbers in a product query that name a size ("20 kg bag"). A count right before a
-    count unit ("10 bag atta") is a quantity, not a size, and is left out."""
-    units = pack.lexicon.get("units", {})
-    counted = {
-        word
-        for unit, aliases in units.items()
-        for word in (unit, *(aliases if isinstance(aliases, list) else []))
-    }
-    counted = {singular(word) for alias in counted for word in tokens(str(alias))} | counted
+_MEASURES = {
+    "g", "gm", "gms", "gram", "grams", "ग्राम", "l", "ltr", "litre", "liter", "litres", "liters",
+    "लीटर", "ml",
+}  # fmt: skip
+
+
+def _asked_sizes(query: tuple[str, ...], raw: str) -> set[str]:
+    """The numbers in a product query that name a size: a number right before kg, g, L or ml
+    ("20 kg bag"). A bare number ("10 atta") is a count, and a decimal ("1.5 kg") is not a size
+    any product is sold in, so both are left to the ordinary ranking, which asks."""
+    if re.search(r"\d[.,]\d", raw):
+        return set()
     return {
         word
-        for index, word in enumerate(query)
-        if word.isdigit() and not (index + 1 < len(query) and singular(query[index + 1]) in counted)
+        for index, word in enumerate(query[:-1])
+        if word.isdigit() and (mass_unit(query[index + 1]) == "kg" or query[index + 1] in _MEASURES)
     }
 
 
@@ -271,8 +286,15 @@ def rank_skus(
     *,
     id_field: str = "sku_id",
 ) -> list[Match]:
+    words = split_size(tokens(query))
     return _rank(
-        pack, records, split_size(tokens(query)), customer=False, route=None, id_field=id_field
+        pack,
+        records,
+        words,
+        customer=False,
+        route=None,
+        id_field=id_field,
+        sizes=_asked_sizes(words, query),
     )
 
 

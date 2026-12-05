@@ -156,7 +156,8 @@ def conversation_detail(text: str, *, speaker: str = "", **extra: object) -> dic
     With LOG_CONVERSATION true they go to the service log instead, which only people with
     access to the project can read (D-96)."""
     if os.getenv("LOG_CONVERSATION", "").lower() in {"1", "true"}:
-        _PRIVATE.info("Conversation [%s]: %s", speaker or "?", text[:TRACE_TEXT_LIMIT])
+        one_line = " ".join(text[:TRACE_TEXT_LIMIT].split())  # a typed new line cannot forge a line
+        _PRIVATE.info("Conversation [%s]: %s", speaker or "?", one_line)
     detail: dict[str, object] = {"chars": len(text), **extra}
     if os.getenv("TRACE_CONVERSATION", "").lower() in {"1", "true"}:
         detail["text"] = text[:TRACE_TEXT_LIMIT]
