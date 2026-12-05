@@ -16,7 +16,14 @@ from app.mcp.server import ALLOW, build_read_server, build_server, failure
 from app.packs import load_pack
 from tests.test_engine_core import ATTA, FixtureErp, discard_trace, engine, erp  # noqa: F401
 
-READ = {"find_customer", "find_sku", "list_customers", "stock_check", "recent_orders"}
+READ = {
+    "find_customer",
+    "find_sku",
+    "list_customers",
+    "area_pending",
+    "stock_check",
+    "recent_orders",
+}
 GATED = {"request_approval", "confirm_order", "undo_order"}
 ORDER = {"customer_id": "C-001", "lines": [{"sku_id": ATTA, "qty": 5}]}
 REFUSE = {"ok": False, "code": "NO_USER_CONFIRMATION", "message": "no yes yet", "data": {}}

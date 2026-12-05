@@ -9,6 +9,8 @@ from urllib.parse import urlsplit
 
 from firebase_admin.firestore import Client
 
+# Orders loaded from the fixtures carry this session id: history, not a rep's visit.
+SEED_SESSION = "seed-history"
 SEED_DIR = Path(__file__).resolve().parents[4] / "seed"
 BUSINESS_COLLECTIONS = (
     "customers",
@@ -44,7 +46,7 @@ def _confirmed_order(
     return {
         **order,
         "lines": _order_lines(order["lines"], skus),
-        "session_id": "seed-history",
+        "session_id": SEED_SESSION,
         "idempotency_key": f"seed-{order_id}",
         "created_at": created_at,
         "confirmed_at": created_at,

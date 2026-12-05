@@ -9,7 +9,8 @@
       "Sharma store"
     ],
     "route": 4,
-    "area": "Demo Bazaar",
+    "area": "SV Road",
+    "address": "14 SV Road, near Shiv Mandir",
     "credit_limit": 40000,
     "outstanding": 33600,
     "overdue": 0,
@@ -30,7 +31,8 @@
       "Sharma Kirana Bhandar"
     ],
     "route": 7,
-    "area": "Demo Bazaar",
+    "area": "Station Road",
+    "address": "3 Station Road, behind the old cinema",
     "credit_limit": 25000,
     "outstanding": 4000,
     "overdue": 0,
@@ -48,7 +50,8 @@
       "गुप्ता जी"
     ],
     "route": 4,
-    "area": "Demo Bazaar",
+    "area": "SV Road",
+    "address": "27 SV Road, opposite the post office",
     "credit_limit": 60000,
     "outstanding": 12000,
     "overdue": 0,
@@ -69,7 +72,8 @@
       "वर्मा"
     ],
     "route": 4,
-    "area": "Demo Bazaar",
+    "area": "SV Road",
+    "address": "9 SV Road, near the bus stop",
     "credit_limit": 30000,
     "outstanding": 0,
     "overdue": 0,
@@ -87,7 +91,8 @@
       "खान"
     ],
     "route": 4,
-    "area": "Demo Bazaar",
+    "area": "Market Yard",
+    "address": "Shop 6, Market Yard",
     "credit_limit": 20000,
     "outstanding": 21000,
     "overdue": 0,
@@ -105,7 +110,8 @@
       "முருகன்"
     ],
     "route": 9,
-    "area": "Demo Bazaar",
+    "area": "Gandhi Nagar",
+    "address": "5 Temple Street, Gandhi Nagar",
     "credit_limit": 35000,
     "outstanding": 8000,
     "overdue": 0,
@@ -123,7 +129,8 @@
       "पटेल"
     ],
     "route": 4,
-    "area": "Demo Bazaar",
+    "area": "Market Yard",
+    "address": "Shop 12, Market Yard",
     "credit_limit": 80000,
     "outstanding": 52000,
     "overdue": 0,
@@ -143,7 +150,8 @@
       "Joshi"
     ],
     "route": 7,
-    "area": "Demo Bazaar",
+    "area": "Station Road",
+    "address": "21 Station Road, next to the petrol pump",
     "credit_limit": 45000,
     "outstanding": 15000,
     "overdue": 0,

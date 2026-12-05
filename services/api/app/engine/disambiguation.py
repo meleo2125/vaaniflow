@@ -6,7 +6,7 @@ from datetime import date
 from typing import Literal, Self, cast
 
 from app.connectors.firestore import Record
-from app.engine.matching import rank_customers, rank_skus, tokens
+from app.engine.matching import rank_customers, rank_skus, split_area, tokens
 from app.packs import ActionPack
 
 type EntityType = Literal["customer", "sku", "delivery", "pending_approval"]
@@ -19,6 +19,7 @@ class Candidate:
     name: str
     aliases: tuple[str, ...] = ()
     route: int | None = None
+    area: str = ""
 
     @classmethod
     def from_catalog(cls, row: Record, id_field: str) -> Self:
@@ -27,6 +28,7 @@ class Candidate:
             cast(str, row["name"]),
             tuple(cast(list[str], row["aliases"])),
             cast(int | None, row.get("route")),
+            cast(str, row.get("area") or ""),
         )
 
 
@@ -108,6 +110,12 @@ def resolve_entity(
     policy = pack.disambiguation[entity_type]
     weights = policy.weights
     words = tokens(query)
+    if entity_type == "customer":
+        # "SV Road wale Sharma ji": the area narrows the retailers, the rest is the name.
+        area, rest = split_area(pack, words, {row.area for row in candidates if row.area})
+        if area is not None:
+            candidates = [row for row in candidates if row.area == area]
+            query, words = " ".join(rest), rest
     exact_ids = [candidate for candidate in candidates if words and words == tokens(candidate.id)]
     if exact_ids:
         candidates = exact_ids

@@ -12,6 +12,7 @@ REQUIRED_ACCESS: dict[str, Access] = {
     "find_customer": "read",
     "find_sku": "read",
     "list_customers": "read",
+    "area_pending": "read",
     "stock_check": "read",
     "recent_orders": "read",
     "get_order": "read",

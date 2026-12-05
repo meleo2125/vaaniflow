@@ -16,7 +16,14 @@ from tests.test_engine_core import NOW, FixtureErp, discard_trace, engine, erp  
 from tests.test_mcp_http import HEADERS, INIT, rpc
 
 OPS = {"get_order", "credit_exposure", "list_pending_approvals"}
-CATALOG = {"find_customer", "find_sku", "list_customers", "stock_check", "recent_orders"}
+CATALOG = {
+    "find_customer",
+    "find_sku",
+    "list_customers",
+    "area_pending",
+    "stock_check",
+    "recent_orders",
+}
 
 
 def pending(erp: FixtureErp, approval_id: str, order_id: str, status: str = "pending") -> None:

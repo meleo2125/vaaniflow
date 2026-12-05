@@ -2,6 +2,7 @@
 
 import re
 import unicodedata
+from collections.abc import Collection
 from dataclasses import dataclass
 
 from rapidfuzz import fuzz
@@ -182,6 +183,33 @@ def rank_customers(
     honorifics = {phonetic(word) for word in rules.get("honorifics", [])}
     stripped = tuple(word for word in words if phonetic(word) not in honorifics)
     return _rank(pack, records, stripped, customer=True, route=route, id_field=id_field)
+
+
+def split_area(
+    pack: ActionPack,
+    words: tuple[str, ...],
+    areas: Collection[str],
+    *,
+    name_needed: bool = True,
+) -> tuple[str | None, tuple[str, ...]]:
+    """Find a known area in the spoken words. Returns the area and the words left once the area
+    and its linking words ("wale", "ke") are taken out. "SV Road", "S V Road" and "एसवी रोड" all
+    meet the area "SV Road". With `name_needed`, an area said alone is not used: nothing is left
+    to match."""
+    linking = {
+        word
+        for phrase in pack.lexicon.get("customers", {}).get("area_words", [])
+        for word in tokens(str(phrase))
+    }
+    for area in sorted(areas, key=lambda name: -len(tokens(name))):
+        target = "".join(phonetic(word) for word in tokens(area))
+        for size in range(min(len(words), 6), 0, -1):
+            for start in range(len(words) - size + 1):
+                if "".join(phonetic(word) for word in words[start : start + size]) == target:
+                    rest = words[:start] + words[start + size :]
+                    rest = tuple(word for word in rest if word not in linking)
+                    return (area, rest) if rest or not name_needed else (None, words)
+    return None, words
 
 
 def rank_skus(

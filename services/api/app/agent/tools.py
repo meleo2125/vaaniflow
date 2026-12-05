@@ -45,6 +45,8 @@ def dispatch(
             return lookup(query).model_dump(mode="json")
     elif name == "list_customers":
         return engine.list_customers(dict(args)).model_dump(mode="json")
+    elif name == "area_pending":
+        return engine.area_pending(dict(args)).model_dump(mode="json")
     elif name in ("stock_check", "recent_orders") and args.keys() == {"query"}:
         query = args["query"]
         if isinstance(query, str):
@@ -85,6 +87,7 @@ READ_ONLY_TOOLS = frozenset(
         "find_customer",
         "find_sku",
         "list_customers",
+        "area_pending",
         "stock_check",
         "recent_orders",
         "get_order",

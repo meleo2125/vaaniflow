@@ -5,7 +5,7 @@ Browser (`/erp`, `/trace`) has read-only access via security rules. All writes v
 
 ## Business collections (written only by `engine`)
 **customers/{customer_id}** `C-001`
-`name`, `aliases[]` (spoken variants incl. Devanagari), `route` (int), `area`, `credit_limit`, `outstanding`, `overdue`, `status` (`active|on_hold`), `language` (`hi|en|ta`), `whatsapp` (E.164, from env for demo), `avg_line_qty_by_sku` (map sku_id -> number), `created_at`
+`name`, `aliases[]` (spoken variants incl. Devanagari), `route` (int), `area` (the neighbourhood or road the rep names, e.g. `SV Road`), `address` (one line, shown to the rep when asked), `credit_limit`, `outstanding`, `overdue`, `status` (`active|on_hold`), `language` (`hi|en|ta`), `whatsapp` (E.164, from env for demo), `avg_line_qty_by_sku` (map sku_id -> number), `created_at`
 
 **skus/{sku_id}** `SKU-ATTA-10`
 `name`, `aliases[]`, `unit` (`bag|case|carton`), `price`, `stock`, `reserved`, `status` (`active|discontinued`), `substitute_sku_id?`

@@ -143,7 +143,7 @@ def test_slate_mode_exposes_the_slate_tools_and_only_the_packs_read_tools(
     monkeypatch.delenv("ORDER_TOOL", raising=False)
     names = {d.name for d in live_config(pack, "p").tools[0].function_declarations}
     writers = {"update_order", "request_approval", "confirm_order", "undo_order"}
-    assert names == writers | {"list_customers", "stock_check", "recent_orders"}
+    assert names == writers | {"list_customers", "area_pending", "stock_check", "recent_orders"}
     monkeypatch.setenv("ORDER_TOOL", "legacy")
     names = {d.name for d in live_config(pack, "p").tools[0].function_declarations}
     assert "upsert_draft" in names and "update_order" not in names
