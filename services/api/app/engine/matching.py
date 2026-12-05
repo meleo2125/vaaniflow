@@ -106,6 +106,20 @@ def _loose(word: str) -> str:
     return re.sub(r"(.)\1+", r"\1", phonetic(word, collapse_vowels=False))
 
 
+_MEASURE_NAMES = {
+    "g": {"gm", "gms", "gram", "grams", "ग्राम"},
+    "l": {"ltr", "litre", "liter", "litres", "liters", "लीटर"},
+    "ml": {"millilitre", "milliliter", "millilitres", "milliliters", "मिलीलीटर"},
+}
+_MEASURES = {"kg", "g", "l", "ml"}
+
+
+def measure_unit(word: str) -> str:
+    """kg, g, l and ml under every spelling people use: "kilo", "gram", "litre", "लीटर"."""
+    word = mass_unit(word)
+    return next((unit for unit, names in _MEASURE_NAMES.items() if word in names), word)
+
+
 def _forms(
     pack: ActionPack, words: tuple[str, ...], *, customer: bool, loose: bool = False
 ) -> tuple[str, ...]:
@@ -128,8 +142,46 @@ def _forms(
                 canonical.setdefault(alias, unit)
     fold = _loose if loose else phonetic
     return tuple(
-        fold(mass_unit(canonical.get(word, canonical.get(singular(word), singular(word)))))
+        fold(measure_unit(canonical.get(word, canonical.get(singular(word), singular(word)))))
         for word in words
+    )
+
+
+def _lexicon_words(pack: ActionPack, group: str, key: str) -> tuple[str, ...]:
+    rows = pack.lexicon.get(group, {}).get(key, [])
+    return (
+        tuple(word for phrase in rows for word in tokens(str(phrase)))
+        if isinstance(rows, list)
+        else ()
+    )
+
+
+def _generic_forms(pack: ActionPack, *, customer: bool) -> tuple[set[str], set[str]]:
+    """Words that never identify anything on their own, in the spelling the ranking compares.
+    `ignored` words add nothing and cost nothing (honorifics, "wale", "ke yahan", counts and units).
+    `shop` words ("store", "mart") are part of names, so they never carry a match alone, but one
+    the retailer does not have is a doubt worth a question."""
+    loose = not customer
+    if customer:
+        raw = (
+            *_lexicon_words(pack, "customers", "honorifics"),
+            *linking_words(pack),
+            *_lexicon_words(pack, "customers", "filler"),
+        )
+        shop = _lexicon_words(pack, "customers", "shop_words")
+    else:
+        units = pack.lexicon.get("units", {})
+        raw = (
+            *linking_words(pack),
+            *_lexicon_words(pack, "skus", "packaging"),
+            *units,
+            *(word for aliases in units.values() if isinstance(aliases, list) for word in aliases),
+            *_MEASURES,
+        )
+        shop = ()
+    return (
+        set(_forms(pack, tuple(raw), customer=customer, loose=loose)),
+        set(_forms(pack, tuple(shop), customer=customer, loose=loose)),
     )
 
 
@@ -147,10 +199,22 @@ def _rank(
         return []
     # With a size said, compare words by their vowel-keeping spelling: tea and atta must not meet.
     query_form = _forms(pack, query, customer=customer, loose=not customer)
-    joining = {_loose(word) for word in linking_words(pack)}
-    honorifics = pack.lexicon.get("customers", {}).get("honorifics", []) if customer else []
-    honorific_forms = {phonetic(word) for word in honorifics}
-    anchors = set(query_form) - honorific_forms
+    ignored, shop = _generic_forms(pack, customer=customer)
+    joined_forms = {
+        phonetic(word)
+        for word in (pack.lexicon.get("customers", {}).get("honorifics", []) if customer else [])
+    }
+    # The words that say who or what this is: not numbers, units, honorifics, filler or shop words.
+    core = [word for word in query_form if word not in ignored | shop and not word.isdigit()]
+    anchors = set(core)
+    # Extra words the direct matching cannot absorb. An honorific alone ("Sharma ji") is not one:
+    # the aliases already carry it, and treating it as filler would blur Sharma ji from Sharma.
+    extra = [
+        word
+        for word in query_form
+        if (word in ignored or word in shop or (word.isdigit() and not customer))
+        and word not in joined_forms
+    ]
     cutoff = pack.matching.fuzzy_score_cutoff if pack.matching else 0.0
     matches = []
     for record in records:
@@ -170,7 +234,7 @@ def _rank(
         for words in spoken:
             form = _forms(pack, words, customer=customer, loose=not customer)
             joined_honorific = (
-                len(form) > 1 and form[-1] in honorific_forms and query_form == ("".join(form),)
+                len(form) > 1 and form[-1] in joined_forms and query_form == ("".join(form),)
             )
             full = query_form == form or joined_honorific
             partial = len(query) == 1 and query_form[0] in form
@@ -187,13 +251,31 @@ def _rank(
                 # Everything the product is called was said, in any order, with filler words
                 # between ("aata 20 kilo ka bag"): as sure as the exact name.
                 score = max(score, COVERED_NAME)
+            if customer:
+                meaningful = [word for word in form if word not in ignored]
+                if len(meaningful) > 1 and set(meaningful) <= set(query_form):
+                    # "Gupta Provision store wale": the whole name was said, with extra words.
+                    score = max(score, COVERED_NAME)
+        vocabulary = {
+            word
+            for words in spoken
+            for word in _forms(pack, words, customer=customer, loose=not customer)
+        }
         if sizes and len(query_form) > 1:
             # "20kg bag", "25 kg chawal": every word said is one of this product's own words.
-            vocabulary = {
-                word for words in spoken for word in _forms(pack, words, customer=False, loose=True)
-            }
+            joining = {_loose(word) for word in linking_words(pack)}
             if {word for word in query_form if word not in joining} <= vocabulary:
                 score = max(score, COVERED_NAME)
+        if core and set(core) <= vocabulary and (sizes or len(query_form) > 1) and extra:
+            # Every distinctive word said is one of this record's own words; the rest is a
+            # count, a unit, "ke yahan" or a shop word. A shop word the record lacks is a doubt.
+            # A shop word or honorific the record lacks ("Sharma ji" vs Sharma Kirana) is a doubt.
+            strays = [
+                word
+                for word in query_form
+                if (word in shop or word in joined_forms) and word not in vocabulary
+            ]
+            score = max(score, COVERED_NAME - (0.1 if strays else 0.0))
         if score > cutoff:
             matches.append(
                 Match(record, score, exact, route is not None and record.get("route") == route)
@@ -259,12 +341,6 @@ def split_area(
     return None, words
 
 
-_MEASURES = {
-    "g", "gm", "gms", "gram", "grams", "ग्राम", "l", "ltr", "litre", "liter", "litres", "liters",
-    "लीटर", "ml",
-}  # fmt: skip
-
-
 def _asked_sizes(query: tuple[str, ...], raw: str) -> set[str]:
     """The numbers in a product query that name a size: a number right before kg, g, L or ml
     ("20 kg bag"). A bare number ("10 atta") is a count, and a decimal ("1.5 kg") is not a size
@@ -274,7 +350,7 @@ def _asked_sizes(query: tuple[str, ...], raw: str) -> set[str]:
     return {
         word
         for index, word in enumerate(query[:-1])
-        if word.isdigit() and (mass_unit(query[index + 1]) == "kg" or query[index + 1] in _MEASURES)
+        if word.isdigit() and measure_unit(query[index + 1]) in _MEASURES
     }
 
 

@@ -32,9 +32,17 @@ lexicon:
   customers:
     # aliases are seeded in seed/customers.json; this list is only the phonetic-normalisation rules
     normalise: [strip_honorifics, collapse_vowels, devanagari_to_latin]
-    honorifics: [ji, sahab, bhai, anna, ayya, seth, sheth]
+    honorifics: [ji, sahab, bhai, anna, ayya, seth, sheth, "அண்ணா", "அண்ணன்", "ஐயா"]
     # Words that join an area to a name ("SV Road wale Sharma ji"); dropped once an area is found.
     area_words: [wale, wala, wali, vale, vala, ke, ki, ka, mein, me, pe, par, area, side, "वाले", "वाला", "वाली", "के", "की", "में", "पर"]
+    # Words that say "the shop" or "at": never part of a name ("Khan bhai ki dukan", "Verma ke yahan").
+    filler: [yahan, yaha, dukan, dukaan, kadai, shop, "यहाँ", "यहां", "दुकान", "கடை"]
+    # Words that say what kind of shop it is. They appear in retailer names ("Khan Stores"), so they
+    # never carry a match alone, and one the retailer does not have turns a sure match into a question.
+    shop_words: [store, stores, mart, traders, provision, provisions, general, super, supermarket, market, kirana, bhandar, enterprises]
+  skus:
+    # Packaging words in product names ("12 packs", "12 pouch case"): they never carry a match alone.
+    packaging: [pack, packs, pouch, pouches]
   units:
     bag:    [bag, bori, bora, thaila, "बैग", "बोरी", "பை"]
     case:   [case, peti, carton, box, dabba, "पेटी", "केस"]

@@ -17,7 +17,7 @@ from app.agent.evidence import is_affirmative
 from app.connectors.firestore import Record
 from app.engine.confidence import SpeechEvidence
 from app.engine.disambiguation import Candidate, ResolutionContext, resolve_entity
-from app.engine.matching import contains, mass_unit, phonetic, singular, tokens
+from app.engine.matching import contains, mass_unit, measure_unit, phonetic, singular, tokens
 from app.packs import ActionPack
 from app.tool_models import EntityRefInput, UpdateItemInput, UpdateOrderInput
 
@@ -54,7 +54,7 @@ def pack_size_digits(text: str, pack: ActionPack) -> str:
         if isinstance(numbers.get(part.lower()), int)
         and part.lower() not in ambiguous
         and index + 1 < len(parts)
-        and mass_unit(parts[index + 1].lower()) == "kg"
+        and measure_unit(parts[index + 1].lower()) in {"kg", "g", "l", "ml"}
         else part
         for index, part in enumerate(parts)
     )
