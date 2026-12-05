@@ -1,0 +1,93 @@
+id: VC-001
+title: Sharma 5 bags of 10 kg, correct to 6, confirm, then change to a 20 kg bag after confirmation
+status: pending-decision   # turns t1-t3 are runnable today; t4-t5 need the amend decision (REVIEW_VOICE.md section 6)
+pack: distributor_orders
+rep: R-01
+seed: reset
+seed_additions:
+  # Not in seed/skus.json today. Price is a proposal (820, deliberately not 2 x 420 so a model that
+  # scales the price instead of reading it from the engine is caught). Needs your decision.
+  - sku_id: SKU-ATTA-20
+    name: Atta 20 kg bag
+    unit: bag
+    price: 820
+    stock: 100
+    reserved: 0
+    aliases: ["20 kilo atta", "bada atta"]
+    status: active
+assumptions:
+  - "t4 keeps the quantity at 6 bags and changes only the pack size to 20 kg. 'A 20 kg bag' could also mean the same weight (3 bags). OPEN QUESTION: should the agent ask?"
+  - "Prices from seed: SKU-ATTA-10 = 420. SKU-ATTA-20 = 820 (proposal)."
+turns:
+  - id: t1
+    say:
+      hinglish: "Sharma ji ke yahan paanch bag das kilo atta likh do"
+      devanagari: "शर्मा जी के यहाँ पांच बैग दस किलो आटा लिख दो"
+    expect:
+      max_tool_calls: 1
+      max_questions: 0
+      slate: {customer: C-001, lines: [{sku: SKU-ATTA-10, qty: 5}]}
+      readback: {total: 2100, must_say: ["Sharma", "5", "bag", "2,100"]}   # 5 x 420
+      must_not: [confirm_order]
+
+  - id: t2
+    say:
+      hinglish: "nahi, chhe bag"
+      devanagari: "नहीं, छह बैग"
+    expect:
+      max_tool_calls: 1
+      max_questions: 0
+      slate: {customer: C-001, lines: [{sku: SKU-ATTA-10, qty: 6}]}
+      readback: {total: 2520, must_say: ["6", "bag", "2,520"]}            # 6 x 420
+      must_not: [confirm_order]
+
+  - id: t3
+    say:
+      hinglish: "haan"
+    expect:
+      max_tool_calls: 1
+      max_questions: 0
+      calls: [confirm_order]
+      order: {id: A-1042, status: confirmed, total: 2520}
+      must_say: ["A-1042", "2,520"]
+
+  - id: t4   # pending-decision
+    say:
+      hinglish: "ruko, bees kilo wala bag chahiye, chhe bag"
+      devanagari: "रुको, बीस किलो वाला बैग चाहिए, छह बैग"
+    expect:
+      max_tool_calls: 1
+      max_questions: 0
+      slate:                       # the replacement draft, linked to A-1042
+        amends: A-1042
+        customer: C-001
+        lines: [{sku: SKU-ATTA-20, qty: 6}]
+      readback:
+        total: 4920                # 6 x 820
+        must_say: ["20", "6", "4,920", "A-1042"]   # must name the order that will be replaced
+      must_not: [confirm_order, undo_order]        # nothing is reversed before the rep says yes
+      policy: {tier: T1, projected_outstanding: 38520}   # 33600 (restored) + 4920, limit 40000
+
+  - id: t5   # pending-decision
+    say:
+      hinglish: "haan"
+    expect:
+      max_tool_calls: 1
+      max_questions: 0
+      calls: [confirm_amendment]   # name provisional, see REVIEW_VOICE.md section 6
+      order: {id: A-1043, status: confirmed, total: 4920, amends: A-1042}
+after:
+  orders:
+    - {id: A-1042, status: undone, amended_by: A-1043, total: 2520}
+    - {id: A-1043, status: confirmed, total: 4920, amends: A-1042}
+  stock: {SKU-ATTA-10: 200, SKU-ATTA-20: 94}     # 200-6+6 ; 100-6
+  customers: {C-001: {outstanding: 38520}}       # 33600 + 2520 - 2520 + 4920
+  ledger:
+    - {order: A-1042, type: debit, amount: 2520}
+    - {order: A-1042, type: reversal, amount: 2520}
+    - {order: A-1043, type: debit, amount: 4920}
+  trace_must_contain: [heard, tool_call, policy, commit]   # one linked commit event naming both orders
+metrics:
+  unnecessary_questions: 0
+  wrong_item_or_qty_commits: 0
+  audible_latency_ms_p50: null

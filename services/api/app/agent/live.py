@@ -1,6 +1,7 @@
-"""Raw Gemini Live adapter for typed turns."""
+"""Raw Gemini Live adapter for typed and voice sessions."""
 
 import asyncio
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Protocol
@@ -10,7 +11,7 @@ from google.genai import types
 
 from app.packs import ActionPack
 
-IMPLEMENTED_TOOLS = frozenset(
+LEGACY_TOOLS = frozenset(
     {
         "find_customer",
         "find_sku",
@@ -22,10 +23,27 @@ IMPLEMENTED_TOOLS = frozenset(
         "undo_order",
     }
 )
+SLATE_TOOLS = frozenset({"update_order", "request_approval", "confirm_order", "undo_order"})
+
+
+def order_tool() -> str:
+    """`slate` (default) sends small patches; `legacy` restores find/upsert/validate/readback;
+    `mcp` gives the model the pack's MCP tools and calls them through the MCP server."""
+    tool = os.getenv("ORDER_TOOL")
+    return tool if tool in ("legacy", "mcp") else "slate"
+
+
+def model_tools(pack: ActionPack) -> frozenset[str]:
+    """The order tools plus the read-only tools the pack lists."""
+    if order_tool() == "mcp":
+        return frozenset(pack.access)
+    base = LEGACY_TOOLS if order_tool() == "legacy" else SLATE_TOOLS
+    return base | frozenset(pack.read_tools)
 
 
 class LiveSession(Protocol):
     async def send_client_content(self, *, turns: types.Content, turn_complete: bool) -> None: ...
+    async def send_realtime_input(self, *, audio: types.Blob) -> None: ...
     async def send_tool_response(
         self, *, function_responses: list[types.FunctionResponse]
     ) -> None: ...
@@ -74,7 +92,12 @@ async def receive_typed_turn(live: LiveSession) -> AsyncIterator[types.LiveServe
         stream = _tool_follow_up(live)
 
 
-def live_config(pack: ActionPack, prompt: str) -> types.LiveConnectConfig:
+def live_config(
+    pack: ActionPack,
+    prompt: str,
+    *,
+    voice: bool = False,
+) -> types.LiveConnectConfig:
     declarations = [
         types.FunctionDeclaration(
             name=declaration.name,
@@ -82,18 +105,49 @@ def live_config(pack: ActionPack, prompt: str) -> types.LiveConnectConfig:
             parameters_json_schema=declaration.parameters,
         )
         for name, declaration in pack.tools.items()
-        if name in IMPLEMENTED_TOOLS
+        if name in model_tools(pack)
     ]
     return types.LiveConnectConfig(
         response_modalities=[types.Modality.AUDIO],
+        input_audio_transcription=(
+            types.AudioTranscriptionConfig(
+                language_codes=["hi-IN", "en-IN", "ta-IN"],
+                mode=types.AudioTranscriptionConfigMode.VERBATIM,
+            )
+            if voice
+            else None
+        ),
+        realtime_input_config=(
+            types.RealtimeInputConfig(
+                automatic_activity_detection=types.AutomaticActivityDetection(
+                    silence_duration_ms=700,
+                ),
+            )
+            if voice
+            else None
+        ),
         output_audio_transcription=types.AudioTranscriptionConfig(),
         system_instruction=prompt,
         tools=[types.Tool(function_declarations=declarations)],
     )
 
 
+def live_http_options() -> types.HttpOptions | None:
+    """AI Studio needs the beta API version. Vertex AI picks its own."""
+    vertex = os.getenv("GOOGLE_GENAI_USE_VERTEXAI", "").lower() in {"1", "true"}
+    return None if vertex else types.HttpOptions(api_version="v1beta")
+
+
 @asynccontextmanager
-async def open_live(model: str, pack: ActionPack, prompt: str) -> AsyncIterator[LiveSession]:
-    async with genai.Client(http_options=types.HttpOptions(api_version="v1beta")).aio as client:
-        async with client.live.connect(model=model, config=live_config(pack, prompt)) as session:
+async def open_live(
+    model: str,
+    pack: ActionPack,
+    prompt: str,
+    *,
+    voice: bool = False,
+) -> AsyncIterator[LiveSession]:
+    async with genai.Client(http_options=live_http_options()).aio as client:
+        async with client.live.connect(
+            model=model, config=live_config(pack, prompt, voice=voice)
+        ) as session:
             yield session

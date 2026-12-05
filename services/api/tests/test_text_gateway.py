@@ -38,6 +38,8 @@ def test_typed_hinglish_confirmation_is_unambiguous(text: str, expected: bool) -
     [
         ("Sharma ji 5 bag 10 kilo atta aur 2 case Parle-G", None, {ATTA: 5, "SKU-PARLEG-12": 2}),
         ("5 bag atta", None, {}),
+        ("Sharma General Store, 5 bags of 10 kg atta", None, {ATTA: 5}),
+        ("शर्मा जी के लिए 5 बैग 10 किलो आटा", None, {ATTA: 5}),
         ("-5 bag 10 kilo atta", None, {}),
         ("2.5 bag 10 kilo atta", None, {}),
         ("5-10 bag 10 kilo atta", None, {}),
@@ -205,6 +207,7 @@ def test_typed_turns_require_readback_and_real_yes(monkeypatch: pytest.MonkeyPat
     except OSError as exc:
         pytest.skip(f"Local Firestore emulator on port 8081 unavailable ({exc.strerror})")
 
+    monkeypatch.setenv("ORDER_TOOL", "legacy")  # scripted calls use the find/upsert tools
     monkeypatch.setenv("FIRESTORE_EMULATOR_HOST", "127.0.0.1:8081")
     project = f"demo-wp23-{uuid4().hex[:12]}"
     monkeypatch.setenv("GCP_PROJECT_ID", project)
@@ -263,6 +266,10 @@ def test_typed_turns_require_readback_and_real_yes(monkeypatch: pytest.MonkeyPat
         assert FirestoreConnector(project).get_order("A-1042") is None
         turn("haa kardo?")
         assert FirestoreConnector(project).get_order("A-1042") is None
+        # Any turn that is not a direct yes spends the displayed read-back (as in voice).
+        turn("haa kardo")
+        assert FirestoreConnector(project).get_order("A-1042") is None
+        turn("read back")
         committed = turn("haa kardo")
         assert {"type": "order.update", "order_id": "A-1042", "status": "confirmed"} in committed
         replayed = turn("haan")
@@ -279,3 +286,74 @@ def test_typed_turns_require_readback_and_real_yes(monkeypatch: pytest.MonkeyPat
         assert order is not None and order["total"] == 2520 and order["readback_version"] == 2
         assert order["status"] == "confirmed"
         ws.send_json({"type": "stop"})
+
+
+@pytest.fixture
+def typed_session(monkeypatch: pytest.MonkeyPatch):
+    try:
+        with socket.create_connection(("127.0.0.1", 8081), timeout=1):
+            pass
+    except OSError as exc:
+        pytest.skip(f"Local Firestore emulator on port 8081 unavailable ({exc.strerror})")
+
+    monkeypatch.setenv("FIRESTORE_EMULATOR_HOST", "127.0.0.1:8081")
+    project = f"demo-typed-{uuid4().hex[:12]}"
+    monkeypatch.setenv("GCP_PROJECT_ID", project)
+    monkeypatch.setenv("DEMO_TOKEN", "synthetic-test")
+    monkeypatch.setenv("LIVE_MODEL", "scripted-live")
+    commit_seed(project)
+    live = ScriptedLive()
+
+    @asynccontextmanager
+    async def scripted(*args: object) -> AsyncIterator[ScriptedLive]:
+        yield live
+
+    monkeypatch.setattr(gateway, "open_live", scripted)
+    with (
+        TestClient(app) as client,
+        client.websocket_connect(
+            f"/ws/rep?session_id={uuid4()}&rep_id=R-01&pack=distributor_orders",
+            subprotocols=["vaaniflow", "vaaniflow.synthetic-test"],
+        ) as ws,
+    ):
+        ws.send_json(
+            {"type": "start", "pack": "distributor_orders", "rep_id": "R-01", "device": "test"}
+        )
+        assert ws.receive_json()["type"] == "session.ready"
+
+        def turn(text: str) -> list[dict]:
+            ws.send_json({"type": "text", "text": text})
+            events = []
+            while True:
+                event = ws.receive_json()
+                events.append(event)
+                if event == {"type": "state", "value": "listening"}:
+                    return events
+
+        yield ws, live, project, turn
+
+
+def test_typed_yes_after_a_declined_readback_does_not_commit(
+    typed_session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ORDER_TOOL", "legacy")
+    ws, live, project, turn = typed_session
+    turn("Sharmaji 5 bag 10 kilo atta")
+    shown = turn("read back")
+    assert any("Confirm karun?" in event.get("text", "") for event in shown)
+    # The rep declines and the model makes no edit. A later bare yes must not
+    # commit the read-back that was just declined.
+    turn("nahi")
+    turn("haan")
+    assert FirestoreConnector(project).get_order("A-1042") is None
+    assert live.responses["confirm_order"][-1]["code"] != "OK"
+    ws.send_json({"type": "stop"})
+
+
+def test_client_undo_frame_cannot_reach_another_sessions_order(typed_session) -> None:
+    ws, _, project, _ = typed_session
+    ws.send_json({"type": "undo", "order_id": "A-1001"})
+    event = ws.receive_json()
+    assert event["type"] == "error" and event["code"] == "NOT_FOUND"
+    assert FirestoreConnector(project).get_order("A-1001")["status"] == "confirmed"
+    ws.send_json({"type": "stop"})

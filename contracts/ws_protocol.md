@@ -14,6 +14,7 @@ Two frame types on the same socket:
 | `speech_end` | `{client_ts}` (ms epoch) | client VAD detected the rep stopped speaking. Used for `first_audio_ms`. |
 | `noise` | `{level_db, snr_db}` every 500 ms | ambient level estimate. Feeds confidence rules. |
 | `text` | `{text}` | typed fallback input (dev/testing only). |
+| `audio.started` | `{client_ts, last_voiced_ts?, output_latency_ms?}` (ms epoch, one client clock) | the first sample of an agent reply began playing. With `last_voiced_ts` (the rep's last voiced chunk before this reply) the server computes last-spoken-word to audible reply without clock skew. `output_latency_ms` is the browser's reported output latency, if available. Sent once per agent reply; the server only records it (trace). |
 | `undo` | `{order_id?}` | UI Undo button. Same effect as the spoken command. |
 | `stop` | `{}` | end session. |
 

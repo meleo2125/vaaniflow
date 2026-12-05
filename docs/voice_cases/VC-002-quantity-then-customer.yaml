@@ -1,0 +1,35 @@
+id: VC-002
+title: Quantity and product in one turn, retailer in the next (context must carry)
+status: active
+pack: distributor_orders
+rep: R-01
+seed: reset
+assumptions:
+  - "Regression for the two-turn failure documented in REVIEW_VOICE.md section 2."
+turns:
+  - id: t1
+    say:
+      devanagari: "पांच बैग 10 किलो के आटे के"
+      hinglish: "paanch bag das kilo ke aate ke"
+    expect:
+      max_tool_calls: 1
+      max_questions: 1            # the retailer is genuinely missing: asking for it is necessary
+      slate: {customer: null, lines: [{sku: SKU-ATTA-10, qty: 5}]}
+      asks: [customer]            # the only allowed question; must NOT ask for product, size or quantity
+      must_not: [confirm_order]
+  - id: t2
+    say:
+      devanagari: "शर्मा जी के लिए"
+      hinglish: "Sharma ji ke liye"
+    expect:
+      max_tool_calls: 1
+      max_questions: 0
+      slate: {customer: C-001, lines: [{sku: SKU-ATTA-10, qty: 5}]}
+      readback: {total: 2100, must_say: ["Sharma", "5", "bag", "2,100"]}   # 5 x 420
+      must_not: [confirm_order]
+after:
+  orders: []                      # nothing is committed without a confirm turn
+metrics:
+  unnecessary_questions: 0
+  wrong_item_or_qty_commits: 0
+  audible_latency_ms_p50: null

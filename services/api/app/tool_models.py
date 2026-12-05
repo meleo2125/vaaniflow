@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 type PositiveInt = Annotated[int, Field(gt=0)]
@@ -45,6 +45,15 @@ class QueryInput(ToolInput):
     query: str
 
 
+LIST_PAGE_DEFAULT = 5
+LIST_PAGE_MAX = 10
+
+
+class ListCustomersInput(ToolInput):
+    limit: Annotated[int, Field(ge=1, le=LIST_PAGE_MAX)] = LIST_PAGE_DEFAULT
+    offset: NonNegativeInt = 0
+
+
 class CustomerInput(ToolInput):
     customer_id: str
 
@@ -66,6 +75,10 @@ class UpsertDraftInput(CustomerInput):
     lines: Annotated[list[DraftLineInput], Field(min_length=1)]
 
 
+class DraftOrderInput(UpsertDraftInput):
+    """The whole order: an existing retailer id and existing product ids with whole quantities."""
+
+
 class EditDraftLineInput(ToolInput):
     sku_id: str
     qty: NonNegativeInt
@@ -73,6 +86,52 @@ class EditDraftLineInput(ToolInput):
 
 class RequestApprovalInput(ToolInput):
     reason_code: ApprovalReason
+
+
+class EntityRefInput(ToolInput):
+    """A spoken name to resolve, or an ID the model proposes together with the words it heard."""
+
+    query: str | SkipJsonSchema[None] = Field(default=None, min_length=1, exclude_if=_is_none)
+    id: str | SkipJsonSchema[None] = Field(default=None, min_length=1, exclude_if=_is_none)
+    heard: str | SkipJsonSchema[None] = Field(default=None, min_length=1, exclude_if=_is_none)
+
+    @model_validator(mode="after")
+    def need_query_or_id_with_heard(self) -> "EntityRefInput":
+        if self.query is None and (self.id is None or self.heard is None):
+            raise ValueError("Send a query, or an id together with the words heard")
+        return self
+
+
+class UpdateItemInput(ToolInput):
+    line: str | SkipJsonSchema[None] = Field(default=None, min_length=1, exclude_if=_is_none)
+    sku: EntityRefInput | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+    qty: NonNegativeInt | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+    unit: Unit | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+    remove: bool | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+    # How the model worked out a quantity the rep did not say as a count (D-79): one line of
+    # ASCII arithmetic. The engine checks the numbers and the sum; it never repeats this text.
+    basis: str | SkipJsonSchema[None] = Field(
+        default=None,
+        min_length=1,
+        max_length=60,
+        pattern=r"^[A-Za-z0-9 ./×÷*+-]{1,60}$",
+        exclude_if=_is_none,
+    )
+
+    @model_validator(mode="after")
+    def need_something_to_change(self) -> "UpdateItemInput":
+        if self.remove is not None and self.line is None and self.sku is None:
+            raise ValueError("Name the line or product to remove")
+        if self.line is None and self.sku is None and self.qty is None and self.unit is None:
+            raise ValueError("An item needs a line, a product, a quantity or a unit")
+        return self
+
+
+class UpdateOrderInput(ToolInput):
+    customer: EntityRefInput | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+    items: Annotated[list[UpdateItemInput], Field(min_length=1)] | SkipJsonSchema[None] = Field(
+        default=None, exclude_if=_is_none
+    )
 
 
 class ConfirmOrderInput(ToolInput):
@@ -204,6 +263,101 @@ class ValidateDraftData(ToolData):
     blocked: bool
 
 
+class RetailerRow(ToolModel):
+    customer_id: str
+    name: str
+    on_route_today: bool
+    status: str
+
+
+class ListCustomersData(ToolData):
+    customers: list[RetailerRow]
+    total: int
+    has_more: bool
+
+
+class StockRow(ToolModel):
+    sku_id: str
+    name: str
+    unit: Unit
+    available: int
+    price: int
+    status: str
+
+
+class StockCheckData(ToolData):
+    matches: list[StockRow]
+
+
+class OrderRow(ToolModel):
+    order_id: str
+    status: OrderStatus
+    total: int
+    placed_at: str
+
+
+class RecentOrdersData(ToolData):
+    customer_id: str | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+    name: str | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+    orders: list[OrderRow]
+
+
+class SlateCustomer(ToolModel):
+    customer_id: str
+    name: str
+
+
+class SlateLine(ToolModel):
+    line: str
+    sku_id: str | None = Field(default=None, exclude_if=_is_none)
+    name: str | None = Field(default=None, exclude_if=_is_none)
+    qty: int | None = Field(default=None, exclude_if=_is_none)
+    unit: Unit | None = Field(default=None, exclude_if=_is_none)
+    price: int | None = Field(default=None, exclude_if=_is_none)
+    line_total: int | None = Field(default=None, exclude_if=_is_none)
+    basis: str | None = Field(default=None, exclude_if=_is_none)
+    status: Literal["ok", "missing_qty", "ambiguous", "not_found", "unbound_qty"]
+
+
+class Ambiguity(ToolModel):
+    slot: str
+    options: list[str]
+
+
+class UpdateOrderData(ToolData):
+    draft_id: str
+    version: int
+    state: DraftState
+    customer: SlateCustomer | None = Field(default=None, exclude_if=_is_none)
+    lines: list[SlateLine]
+    total: int
+    missing: list[str]
+    ambiguous: list[Ambiguity]
+    credit: DraftCredit | None = Field(default=None, exclude_if=_is_none)
+    issues: list[ValidationIssue] | None = Field(default=None, exclude_if=_is_none)
+    low_confidence_slots: list[object] | None = Field(default=None, exclude_if=_is_none)
+    requires_approval: bool | None = Field(default=None, exclude_if=_is_none)
+    blocked: bool | None = Field(default=None, exclude_if=_is_none)
+    speak: str | None = Field(default=None, exclude_if=_is_none)
+
+
+class DraftOrderData(ToolData):
+    draft_id: str
+    version: int
+    state: DraftState
+    customer: SlateCustomer
+    lines: list[OrderLine]
+    total: int
+    credit: DraftCredit | None = Field(default=None, exclude_if=_is_none)
+    issues: list[ValidationIssue]
+    requires_approval: bool
+    blocked: bool
+    speak: str | None = Field(default=None, exclude_if=_is_none)
+    notes: list[str] | None = Field(default=None, exclude_if=_is_none)
+    # Products whose quantity is far from the retailer's usual: ask the rep to confirm it first.
+    confirm_quantity: list[str] | None = Field(default=None, exclude_if=_is_none)
+
+
 class RequestApprovalData(ToolData):
     approval_id: str
     status: ApprovalStatus
@@ -253,11 +407,63 @@ type ToolResult[DataT: ToolData] = Annotated[
 ]
 
 
+class PendingApprovalRow(ToolModel):
+    approval_id: str
+    order_id: str
+    customer_id: str
+    customer_name: str
+    reason_code: str
+    order_total: int | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+    requested_at: str
+
+
+class PendingApprovalsData(ToolData):
+    approvals: list[PendingApprovalRow]
+    total: int
+
+
+class StoredOrderLine(ToolModel):
+    """A line as stored. Seed orders carry no name or unit, so those are optional here."""
+
+    sku_id: str
+    qty: int
+    price: int
+    line_total: int
+    name: str | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+    unit: str | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+
+
+class GetOrderData(ToolData):
+    order_id: str
+    customer_id: str
+    customer_name: str
+    status: OrderStatus
+    total: int
+    lines: list[StoredOrderLine]
+    placed_at: str
+    approval_id: str | SkipJsonSchema[None] = Field(default=None, exclude_if=_is_none)
+
+
+class CreditExposureData(ToolData):
+    customer_id: str
+    name: str
+    status: str
+    credit_limit: int
+    outstanding: int
+    available: int
+    overdue: int
+
+
 TOOL_MODELS: dict[str, tuple[type[ToolInput], object]] = {
     "find_customer": (QueryInput, ToolResult[FindCustomerData]),
     "find_sku": (QueryInput, ToolResult[FindSkuData]),
+    "list_customers": (ListCustomersInput, ToolResult[ListCustomersData]),
+    "stock_check": (QueryInput, ToolResult[StockCheckData]),
+    "recent_orders": (QueryInput, ToolResult[RecentOrdersData]),
+    "draft_order": (DraftOrderInput, ToolResult[DraftOrderData]),
     "upsert_draft": (UpsertDraftInput, ToolResult[DraftData]),
     "edit_draft_line": (EditDraftLineInput, ToolResult[DraftData]),
+    "update_order": (UpdateOrderInput, ToolResult[UpdateOrderData]),
     "validate_draft": (ToolInput, ToolResult[ValidateDraftData]),
     "request_approval": (RequestApprovalInput, ToolResult[RequestApprovalData]),
     "readback": (ToolInput, ToolResult[ReadbackData]),
@@ -269,9 +475,9 @@ TOOL_MODELS: dict[str, tuple[type[ToolInput], object]] = {
     "record_cod": (RecordCodInput, ToolResult[OpenToolData]),
     "report_delivery_exception": (ReportDeliveryExceptionInput, ToolResult[OpenToolData]),
     "reschedule_delivery": (RescheduleDeliveryInput, ToolResult[OpenToolData]),
-    "list_pending_approvals": (ToolInput, ToolResult[OpenToolData]),
-    "get_order": (OrderInput, ToolResult[OpenToolData]),
+    "list_pending_approvals": (ToolInput, ToolResult[PendingApprovalsData]),
+    "get_order": (OrderInput, ToolResult[GetOrderData]),
     "approve": (ApprovalInput, ToolResult[OpenToolData]),
     "reject": (RejectInput, ToolResult[OpenToolData]),
-    "credit_exposure": (CustomerInput, ToolResult[OpenToolData]),
+    "credit_exposure": (CustomerInput, ToolResult[CreditExposureData]),
 }

@@ -38,13 +38,20 @@ class FixtureErp:
     def get_order(self, order_id: str) -> Record | None:
         return self.documents["orders"].get(order_id)
 
+    def list_pending_approvals(self) -> list[Record]:
+        return [
+            {"approval_id": key, **row}
+            for key, row in self.documents.get("approvals", {}).items()
+            if row["status"] == "pending"
+        ]
+
     def get_delivery(self, order_id: str) -> Record | None:
         return self.documents["deliveries"].get(order_id)
 
     def list_recent_orders(self, customer_id: str, since: datetime) -> list[Record]:
         return [
-            order
-            for order in self.documents["orders"].values()
+            {**order, "order_id": key}
+            for key, order in self.documents["orders"].items()
             if order["customer_id"] == customer_id and order["created_at"] >= since
         ]
 
@@ -109,7 +116,12 @@ def u06(engine: OrderEngine) -> None:
     for query in ("aata", "atta", "आटा"):
         result = engine.find_sku(query)
         assert result.ok
-        assert [match.sku_id for match in result.data.matches[:2]] == [ATTA, "SKU-ATTA-5"]
+        assert result.data.matches[0].sku_id == ATTA
+        assert {match.sku_id for match in result.data.matches[:3]} == {
+            ATTA,
+            "SKU-ATTA-5",
+            "SKU-ATTA-20",
+        }
         assert result.data.needs_disambiguation
     sized = engine.find_sku("5 kilo atta")
     assert sized.ok and sized.data.matches[0].sku_id == "SKU-ATTA-5"

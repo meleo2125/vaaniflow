@@ -35,6 +35,42 @@
           "returns": {"data": {"matches": [{"sku_id": "SKU-ATTA-10", "name": "Atta 10 kg bag", "unit": "bag", "price": 420, "score": 0.97}], "needs_disambiguation": false}}
         },
         {
+          "name": "list_customers",
+          "description": "Read only. List the retailers in the system, one short page at a time (id, name, whether on today's route, account status), today's route first. Default 5, at most 10 per call; the result gives the total and whether more exist. Say the names, not the whole list, and fetch the next page only if the rep asks for more. Use it when the rep asks which retailers or customers exist. It never lists money figures.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "limit": {"type": "integer", "minimum": 1, "maximum": 10, "description": "How many retailers (default 5)."},
+              "offset": {"type": "integer", "minimum": 0, "description": "How many to skip, for the next page (default 0)."}
+            }
+          },
+          "returns": {"data": {"customers": [{"customer_id": "C-001", "name": "Sharma General Store", "on_route_today": true, "status": "active"}], "total": 8, "has_more": true}}
+        },
+        {
+          "name": "stock_check",
+          "description": "Read only. How many units of a product are available now (stock minus reserved), with unit, price and status (a discontinued product cannot be ordered). Use it for questions such as 'kitna atta bacha hai'. It does not reserve anything.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {"type": "string", "description": "The product as spoken, e.g. '5 kilo atta'."}
+            },
+            "required": ["query"]
+          },
+          "returns": {"data": {"matches": [{"sku_id": "SKU-ATTA-10", "name": "Atta 10 kg bag", "unit": "bag", "available": 200, "price": 420, "status": "active"}]}}
+        },
+        {
+          "name": "recent_orders",
+          "description": "Read only. The latest orders (up to 5, newest first) of one retailer from the last 30 days: id, status, total, time. If the name fits several retailers it returns code AMBIGUOUS and data.next; ask which one.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {"type": "string", "description": "The retailer as spoken, e.g. 'Sharma ji'."}
+            },
+            "required": ["query"]
+          },
+          "returns": {"data": {"customer_id": "C-001", "name": "Sharma General Store", "orders": [{"order_id": "A-1000", "status": "confirmed", "total": 8220, "placed_at": "2026-11-30T09:01:00+00:00"}]}}
+        },
+        {
           "name": "upsert_draft",
           "description": "Create or replace the order draft for the current customer. Call after resolving customer and SKUs. Quantities are in the SKU's own unit (bag, case, carton).",
           "parameters": {
@@ -59,6 +95,30 @@
           "returns": {"data": {"draft_id": "DR-0001", "version": 1, "state": "collecting", "lines": [], "total": 12900}}
         },
         {
+          "name": "draft_order",
+          "description": "Send the WHOLE order in one call: the retailer's id and every line (product id and whole quantity in the product's own unit), taken from find_customer, find_sku or the catalog. It checks stock, price, credit, duplicates and unusual quantities, and when the order is clean it returns `speak`, the read-back. Speak `speak` exactly, then ask 'Confirm karun?'. Work out quantities yourself (25 kg of 5 kg bags is 5 bags). To change anything, send the whole order again with the change. The words the transcript heard never block it; they only add `notes`. A quantity far from the retailer's usual is asked about first. It writes nothing outside this session's draft.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "customer_id": {"type": "string"},
+              "lines": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "sku_id": {"type": "string"},
+                    "qty": {"type": "integer", "minimum": 1}
+                  },
+                  "required": ["sku_id", "qty"]
+                },
+                "minItems": 1
+              }
+            },
+            "required": ["customer_id", "lines"]
+          },
+          "returns": {"data": {"draft_id": "DR-0001", "version": 1, "state": "readback_pending", "customer": {"customer_id": "C-001", "name": "Sharma General Store"}, "lines": [{"sku_id": "SKU-ATTA-10", "name": "Atta 10 kg bag", "qty": 5, "unit": "bag", "price": 420, "line_total": 2100}], "total": 2100, "issues": [], "requires_approval": false, "blocked": false, "speak": "Sharma General Store: 5 bag Atta 10 kg bag, total Rs 2,100.", "notes": []}}
+        },
+        {
           "name": "edit_draft_line",
           "description": "Change or remove one line of the current draft, e.g. after the rep says 'nahi, atta 25 bag'. Set qty to 0 to remove the line. Invalidates any earlier read-back.",
           "parameters": {
@@ -70,6 +130,58 @@
             "required": ["sku_id", "qty"]
           },
           "returns": {"data": {"draft_id": "DR-0001", "version": 2, "state": "collecting", "lines": [], "total": 12900}}
+        },
+        {
+          "name": "update_order",
+          "description": "Add to or change the single order draft of this session with a small patch. Send only what the rep just said: the retailer as spoken (customer.query), and items with the product as spoken (sku.query), the integer quantity and the unit. The draft persists across turns, so never resend earlier items. You may send an id you were given in the catalog block, but only together with the words you heard (heard); the backend checks it. An item without a sku applies to the only line that still needs a quantity, or to the only line. Set qty 0 or remove to drop a line. An empty patch returns the current draft. The result lists what is still missing or ambiguous; follow data.next and ask only for that. When nothing is missing, the backend checks stock, price and credit and returns the read-back text in data.speak.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "customer": {
+                "type": "object",
+                "properties": {
+                  "query": {"type": "string", "description": "The retailer name as spoken, e.g. 'Sharma ji'."},
+                  "id": {"type": "string", "description": "A customer ID from the catalog block. Requires heard."},
+                  "heard": {"type": "string", "description": "The words the rep said for this retailer. Required with id."}
+                }
+              },
+              "items": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "line": {"type": "string", "description": "An existing line, e.g. 'L1', to change or remove."},
+                    "sku": {
+                      "type": "object",
+                      "properties": {
+                        "query": {"type": "string", "description": "The product as spoken, with any size, e.g. '10 kilo atta'."},
+                        "id": {"type": "string", "description": "A SKU ID from the catalog block. Requires heard."},
+                        "heard": {"type": "string", "description": "The words the rep said for this product. Required with id."}
+                      }
+                    },
+                    "qty": {"type": "integer", "minimum": 0, "description": "Whole selling units. Normally the count the rep said. A pack size such as '10 kg' is not a count. If you worked the quantity out from numbers the rep said (for example 25 kg of 5 kg bags is 5 bags), send it with basis."},
+                    "unit": {"type": "string", "enum": ["bag", "case", "carton"]},
+                    "remove": {"type": "boolean"},
+                    "basis": {"type": "string", "maxLength": 60, "description": "Only when you calculated qty from numbers the rep said (or the product name): one line of ASCII arithmetic using digits, + - * / and optional words such as kg, e.g. '25 kg / 5 kg bag'. The engine checks every number was said and the sum equals qty, then speaks its own wording ('25 divided by 5'); anything else is refused. Omit when the rep said the count."}
+                  }
+                }
+              }
+            }
+          },
+          "returns": {"data": {
+            "draft_id": "DR-0001",
+            "version": 1,
+            "state": "readback_pending",
+            "customer": {"customer_id": "C-001", "name": "Sharma General Store"},
+            "lines": [{"line": "L1", "sku_id": "SKU-ATTA-10", "name": "Atta 10 kg bag", "qty": 5, "unit": "bag", "price": 420, "line_total": 2100, "status": "ok"}],
+            "total": 2100,
+            "missing": [],
+            "ambiguous": [],
+            "requires_approval": false,
+            "blocked": false,
+            "speak": "Sharma General Store: 5 bag Atta 10 kg bag, total Rs 2,100."
+          }}
         },
         {
           "name": "validate_draft",

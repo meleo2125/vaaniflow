@@ -1,10 +1,11 @@
-"""WebSocket gateway for the local typed-order demo."""
+"""WebSocket gateway for the local order demo."""
 
 import asyncio
 import json
 import logging
 import os
 from datetime import datetime
+from functools import partial
 from hmac import compare_digest
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
@@ -13,13 +14,22 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from firebase_admin.firestore import Client
 from google.genai import types
 
-from app.agent.evidence import is_affirmative
-from app.agent.live import LiveSession, open_live, receive_typed_turn
-from app.agent.prompt import build_prompt
-from app.agent.tools import dispatch, turn_evidence
+from app.agent.approval_bridge import ApprovalBridge, owner_sender
+from app.agent.events import approval_event, draft_event
+from app.agent.evidence import is_affirmative, is_undo_request
+from app.agent.live import LiveSession, open_live, order_tool, receive_typed_turn
+from app.agent.prompt import build_prompt, catalog_block
+from app.agent.tools import dispatch_batch, turn_evidence
+from app.agent.voice import VoiceSession, voice_lexicon
 from app.connectors.firestore import FirestoreConnector
+from app.engine.claims import error_message, rep_correction
+from app.engine.confidence import SpeechEvidence
 from app.engine.drafts import OrderEngine
+from app.engine.trace import TraceWriter, conversation_detail
+from app.mcp.host import McpToolHost
+from app.mcp.server import ALLOW
 from app.packs import load_pack
+from app.tokens import env_token
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -30,7 +40,7 @@ SUBPROTOCOL = "vaaniflow"
 
 
 def _authorized(ws: WebSocket) -> bool:
-    expected = os.getenv("DEMO_TOKEN")
+    expected = env_token("DEMO_TOKEN")
     offered = (
         ws.headers.get("x-demo-token", ""),
         ws.query_params.get("token", ""),
@@ -43,6 +53,16 @@ def _authorized(ws: WebSocket) -> bool:
     return bool(
         expected and any(compare_digest(expected.encode(), token.encode()) for token in offered)
     )
+
+
+def missing_setting() -> str | None:
+    """The first required setting the API environment lacks. Firestore is the emulator
+    (FIRESTORE_EMULATOR_HOST) or Cloud Firestore in the project named by GCP_PROJECT_ID."""
+    if not os.getenv("LIVE_MODEL"):
+        return "LIVE_MODEL"
+    if not (os.getenv("GCP_PROJECT_ID") or os.getenv("FIRESTORE_EMULATOR_HOST")):
+        return "GCP_PROJECT_ID or FIRESTORE_EMULATOR_HOST"
+    return None
 
 
 async def _frame(ws: WebSocket) -> dict:
@@ -58,14 +78,50 @@ async def _error(ws: WebSocket, code: str, message: str) -> None:
 
 
 class TypedSession:
-    def __init__(self, ws: WebSocket, engine: OrderEngine, live: LiveSession) -> None:
+    def __init__(
+        self,
+        ws: WebSocket,
+        engine: OrderEngine,
+        live: LiveSession,
+        bridge: ApprovalBridge,
+        *,
+        mcp: bool = False,
+    ) -> None:
         self.ws = ws
         self.engine = engine
         self.live = live
+        self.bridge = bridge
         self.shown_readback: tuple[str, int] | None = None
+        self.lock = asyncio.Lock()
+        self.current_evidence = SpeechEvidence()
+        self.host = (
+            McpToolHost(engine, gate=self._mcp_gate, evidence=lambda: self.current_evidence)
+            if mcp
+            else None
+        )
+
+    def _mcp_gate(self, name: str, args: dict[str, object]) -> object:
+        """A typed yes is handled here, never by the model, so the model may not confirm."""
+        if name == "confirm_order":
+            return {
+                "ok": False,
+                "code": "NO_USER_CONFIRMATION",
+                "message": "Only the rep's own yes confirms an order.",
+                "data": {"next": "Speak the read-back, ask 'Confirm karun?' and wait for the rep."},
+            }
+        return ALLOW
 
     async def _agent_text(self, text: str) -> None:
         await self.ws.send_json({"type": "transcript.agent", "text": text, "final": True})
+        self.engine.emit_trace(
+            self.engine.session_id,
+            "speak",
+            "agent",
+            "agent_text",
+            "ok",
+            0,
+            conversation_detail(text),
+        )
 
     async def _order_update(self, data: dict) -> None:
         await self.ws.send_json(
@@ -99,11 +155,27 @@ class TypedSession:
         return f"Please retype the {', and the '.join(labels)}."
 
     async def _turn(self, text: str) -> None:
+        async with self.lock:
+            await self._turn_locked(text)
+
+    async def _turn_locked(self, text: str) -> None:
         draft = self.engine.draft
         is_yes = draft and self.shown_readback == (draft.id, draft.version) and is_affirmative(text)
-        self.engine.record_user_turn(text if is_yes else "")
+        if not is_yes:
+            # Only a direct yes right after the displayed read-back may confirm it.
+            self.shown_readback = None
+        self.engine.record_user_turn(text if is_yes else "", heard=text)
         await self.ws.send_json(
             {"type": "transcript.user", "text": text, "lang": "hi-en", "final": True}
+        )
+        self.engine.emit_trace(
+            self.engine.session_id,
+            "heard",
+            "system",
+            "transcript_final",
+            "ok",
+            0,
+            conversation_detail(text),
         )
         await self.ws.send_json({"type": "state", "value": "thinking"})
         if is_yes:
@@ -117,7 +189,20 @@ class TypedSession:
             await self.ws.send_json({"type": "state", "value": "listening"})
             return
 
+        if is_undo_request(text):
+            # A spoken undo of this session's order does not depend on the model calling the tool.
+            undone = await asyncio.to_thread(self.engine.request_undo, text)
+            if undone.ok or undone.code in ("UNDO_NOT_ALLOWED", "INTERNAL_ERROR"):
+                await self._agent_text(
+                    await self._order_reply("undo_order", undone.model_dump(mode="json"))
+                )
+                await self.ws.send_json({"type": "state", "value": "listening"})
+                return
+            # Nothing to undo here, or the engine wants a yes first: the model handles the turn.
+
         evidence = await asyncio.to_thread(turn_evidence, self.engine, text, uuid4().hex)
+        self.current_evidence = evidence
+        self.engine.hear(evidence)
         await self.live.send_client_content(
             turns=types.Content(role="user", parts=[types.Part(text=text)]),
             turn_complete=True,
@@ -127,6 +212,7 @@ class TypedSession:
         model_text: list[str] = []
         authoritative: str | None = None
         lookup_result: str | None = None
+        quantity_ask: str | None = None
         last_status: types.InteractionStatus | None = None
         last_reason: types.TurnCompleteReason | None = None
         tool_count = 0
@@ -135,12 +221,59 @@ class TypedSession:
         async for message in receive_typed_turn(self.live):
             if message.tool_call:
                 responses = []
-                for call in message.tool_call.function_calls or []:
+                calls = message.tool_call.function_calls or []
+                batch = await dispatch_batch(
+                    self.engine,
+                    calls,
+                    evidence,
+                    caller=self.host.call if self.host else None,
+                )
+                for call, result in zip(calls, batch, strict=True):
                     tool_count += 1
-                    result = await asyncio.to_thread(dispatch, self.engine, call, evidence)
                     data = result["data"]
                     assert isinstance(data, dict)
-                    if call.name == "edit_draft_line" and result["ok"]:
+                    if call.name in ("update_order", "draft_order"):
+                        if result["ok"]:
+                            await self.ws.send_json(draft_event(data))
+                        if not result["ok"]:
+                            authoritative = authoritative or str(result["message"])
+                        elif data.get("speak"):
+                            readback = (data["draft_id"], data["version"], str(data["speak"]))
+                        elif data.get("blocked"):
+                            authoritative = "This draft is blocked. " + " ".join(
+                                issue["message"]
+                                for issue in data["issues"]
+                                if issue["tier"] == "T3"
+                            )
+                        elif data.get("low_confidence_slots"):
+                            authoritative = self._clarification(data["low_confidence_slots"])
+                        elif data.get("confirm_quantity"):
+                            # The model asks, following data.next; this is the fallback.
+                            quantity_ask = (
+                                f"{', '.join(data['confirm_quantity'])} ki quantity usual se "
+                                "kaafi alag hai. Kya yahi quantity chahiye? Dobara bata dijiye."
+                            )
+                        elif data.get("requires_approval"):
+                            reasons = " ".join(issue["message"] for issue in data["issues"])
+                            authoritative = (
+                                f"Owner approval chahiye. {reasons} Owner se approval maangu?"
+                            )
+                    elif call.name == "request_approval":
+                        if result["ok"]:
+                            self.bridge.watch(data["approval_id"])
+                            await self.ws.send_json(
+                                approval_event(data["approval_id"], data["status"])
+                            )
+                            authoritative = (
+                                f"Owner ko WhatsApp bheja hai ({data['approval_id']}). "
+                                "Jawab aate hi bataunga."
+                                if data["sent_via"] == "whatsapp"
+                                else f"WhatsApp nahi gaya. Owner ERP me {data['approval_id']} "
+                                "approve kar sakte hain."
+                            )
+                        else:
+                            authoritative = str(result["message"])
+                    elif call.name == "edit_draft_line" and result["ok"]:
                         draft_edited = True
                     elif call.name == "readback":
                         if result["ok"]:
@@ -199,8 +332,17 @@ class TypedSession:
         if readback and current and readback[:2] == (current.id, current.version):
             await self._agent_text(f"{readback[2]} Confirm karun?")
             self.shown_readback = (current.id, current.version)
-        elif reply := (authoritative or "".join(spoken).strip() or "".join(model_text).strip()):
-            await self._agent_text(reply)
+        elif reply := (
+            authoritative or "".join(spoken).strip() or "".join(model_text).strip() or quantity_ask
+        ):
+            # Engine-written replies are facts; only the model's own words can claim too much.
+            own_words = reply not in (authoritative, quantity_ask)
+            claim = self.engine.check_claim(reply, evidence.turn_id) if own_words else None
+            if claim is None:
+                await self._agent_text(reply)
+            else:
+                await _error(self.ws, "FALSE_COMPLETION_CLAIM", error_message(claim))
+                await self._agent_text(rep_correction(claim, self.engine.claims.status))
         else:
             await asyncio.to_thread(
                 self.engine.emit_trace,
@@ -226,14 +368,59 @@ class TypedSession:
                 )
         await self.ws.send_json({"type": "state", "value": "listening"})
 
+    async def _approval_event(self, event: dict[str, object]) -> None:
+        async with self.lock:
+            draft = self.engine.draft
+            if draft is None or draft.approval_id != event["approval_id"]:
+                return
+            self.shown_readback = None
+            await self.ws.send_json(approval_event(str(event["approval_id"]), str(event["status"])))
+            if event["status"] == "approved":
+                readback = await asyncio.to_thread(self.engine.readback)
+                if readback.ok:
+                    self.shown_readback = (readback.data.draft_id, readback.data.version)
+                    await self._agent_text(
+                        f"Approval aa gaya. {readback.data.speak} Confirm karun?"
+                    )
+                else:
+                    await self._agent_text(
+                        f"Approval aa gaya, par confirm nahi ho sakta: {readback.message}"
+                    )
+            elif event["status"] == "expired":
+                await self._agent_text(
+                    "Owner ne 15 minute me jawab nahi diya. Approval expire, order nahi hua."
+                )
+            else:
+                await self._agent_text(
+                    "Owner ne approval reject kar diya. Order nahi hua. Quantity kam karni hai?"
+                )
+
+    async def _pump_approvals(self) -> None:
+        while True:
+            await self._approval_event(await self.bridge.events.get())
+
     async def run(self) -> None:
+        if self.host:
+            await self.host.start()
+        pump = asyncio.create_task(self._pump_approvals())
+        try:
+            await self._frames()
+        finally:
+            pump.cancel()
+            await asyncio.gather(pump, return_exceptions=True)
+            if self.host:
+                await self.host.stop()
+
+    async def _frames(self) -> None:
         while True:
             frame = await _frame(self.ws)
             if frame.get("type") == "stop":
                 return
             if frame.get("type") == "undo":
                 args = {key: value for key, value in frame.items() if key != "type"}
-                result = await asyncio.to_thread(self.engine.undo_order, args)
+                result = await asyncio.to_thread(
+                    partial(self.engine.undo_order, args, own_session_only=True)
+                )
                 if result.ok:
                     await self._order_update(result.data.model_dump(mode="json"))
                 else:
@@ -263,12 +450,18 @@ async def rep_socket(ws: WebSocket) -> None:
     await ws.accept(subprotocol=selected)
 
     model = os.getenv("LIVE_MODEL")
-    if not model or not os.getenv("FIRESTORE_EMULATOR_HOST"):
-        missing = "LIVE_MODEL" if not model else "FIRESTORE_EMULATOR_HOST"
-        await _error(ws, "INVALID_STATE", f"Set {missing} in the API environment and restart it.")
+    if (missing := missing_setting()) or not model:
+        await _error(
+            ws,
+            "INVALID_STATE",
+            f"Set {missing or 'LIVE_MODEL'} in the API environment and restart it.",
+        )
         await ws.close(code=1011)
         return
     client: Client | None = None
+    traces: TraceWriter | None = None
+    bridge: ApprovalBridge | None = None
+    engine: OrderEngine | None = None
     try:
         start = await _frame(ws)
         if start.get("type") != "start" or start.get("pack") != PACK or start.get("rep_id") != REP:
@@ -279,15 +472,9 @@ async def rep_socket(ws: WebSocket) -> None:
         project = os.getenv("GCP_PROJECT_ID") or "demo-no-project"
         client = Client(project=project)
         erp = FirestoreConnector(project, client=client)
-        engine = OrderEngine(
-            erp,
-            pack,
-            session_id=session_id,
-            draft_id=f"DR-{uuid4().hex}",
-            route=ROUTE,
-            firestore=client,
-            rep_id=REP,
-        )
+        traces = TraceWriter()
+        loop = asyncio.get_running_loop()
+        bridge = ApprovalBridge(loop, client)
         customers, skus = await asyncio.gather(
             asyncio.to_thread(erp.list_customers),
             asyncio.to_thread(erp.list_skus),
@@ -300,25 +487,64 @@ async def rep_socket(ws: WebSocket) -> None:
             )
             await ws.close(code=1011)
             return
-        route_customers = ", ".join(
-            str(row["name"]) for row in customers if row.get("route") == ROUTE
+        engine = OrderEngine(
+            erp,
+            pack,
+            session_id=session_id,
+            draft_id=f"DR-{uuid4().hex}",
+            route=ROUTE,
+            firestore=client,
+            rep_id=REP,
+            emit_trace=traces.emit,
+            catalog=(customers, skus),
+            notify_owner=owner_sender(loop),
+            on_approval=bridge.push,
         )
-        prompt = build_prompt(pack, datetime.now(ZoneInfo("Asia/Kolkata")), route_customers)
-        async with open_live(model, pack, prompt) as live:
+        local_customers = [row for row in customers if row.get("route") == ROUTE]
+        route_customers = ", ".join(str(row["name"]) for row in local_customers)
+        voice = start.get("device") == "voice-preview"
+        prompt = build_prompt(
+            pack,
+            datetime.now(ZoneInfo("Asia/Kolkata")),
+            route_customers,
+            voice=voice,
+            catalog=(
+                catalog_block(local_customers, skus, mcp=order_tool() == "mcp")
+                if order_tool() in ("slate", "mcp")
+                else None
+            ),
+            mcp=order_tool() == "mcp",
+        )
+        connection = (
+            open_live(model, pack, prompt, voice=True) if voice else open_live(model, pack, prompt)
+        )
+        async with connection as live:
             await ws.send_json(
                 {"type": "session.ready", "session_id": session_id, "model": model, "pack": PACK}
             )
-            await TypedSession(ws, engine, live).run()
+            if voice:
+                lexicon = voice_lexicon(engine, customers, skus)
+                await VoiceSession(
+                    ws, engine, live, lexicon, bridge, mcp=order_tool() == "mcp"
+                ).run()
+            else:
+                await TypedSession(ws, engine, live, bridge, mcp=order_tool() == "mcp").run()
         await ws.close()
     except WebSocketDisconnect:
         pass
     except Exception as error:
-        logger.warning("Typed session ended (%s)", type(error).__name__)
+        logger.warning("Rep session ended (%s: %s)", type(error).__name__, str(error)[:200])
         try:
-            await _error(ws, "INTERNAL_ERROR", "The typed session disconnected.")
+            await _error(ws, "INTERNAL_ERROR", "The rep session disconnected.")
             await ws.close(code=1011)
         except (WebSocketDisconnect, RuntimeError):
             pass
     finally:
+        if bridge is not None:
+            bridge.close()
+        if engine is not None:
+            await asyncio.to_thread(engine.close)
+        if traces is not None:
+            await asyncio.to_thread(traces.close)
         if client is not None:
             await asyncio.to_thread(client.close)

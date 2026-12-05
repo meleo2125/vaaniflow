@@ -40,6 +40,90 @@ lexicon:
   numbers:
     # model handles Hindi/Tamil numerals; engine only sanity-checks the integer it gets
     max_qty_per_line: 500
+  number_ambiguous:
+    # Also ordinary words ("kar do"), so they count as a number only right before a unit word.
+    needs_unit_after: [do, "दो"]
+    # A count next to one of these is a fraction, decimal, sign or larger compound number.
+    modifiers: [minus, negative, point, decimal, half, adha, aadha, thousand, lakh, crore, hazaar, hajar, "डेढ़", "ढाई", "आधा", "हजार", "हज़ार", "दशमलव"]
+  # Spoken count words the engine looks for in the rep's own transcript before it accepts a quantity.
+  number_words:
+    ek: 1
+    one: 1
+    "एक": 1
+    do: 2
+    two: 2
+    "दो": 2
+    teen: 3
+    three: 3
+    "तीन": 3
+    char: 4
+    chaar: 4
+    four: 4
+    "चार": 4
+    paanch: 5
+    panch: 5
+    five: 5
+    "पांच": 5
+    "पाँच": 5
+    chhe: 6
+    chhah: 6
+    chheh: 6
+    chha: 6
+    six: 6
+    "छह": 6
+    "छः": 6
+    "छे": 6
+    saat: 7
+    seven: 7
+    "सात": 7
+    aath: 8
+    eight: 8
+    "आठ": 8
+    nau: 9
+    nine: 9
+    "नौ": 9
+    das: 10
+    dus: 10
+    ten: 10
+    "दस": 10
+    gyarah: 11
+    eleven: 11
+    "ग्यारह": 11
+    barah: 12
+    twelve: 12
+    "बारह": 12
+    terah: 13
+    "तेरह": 13
+    chaudah: 14
+    "चौदह": 14
+    pandrah: 15
+    fifteen: 15
+    "पंद्रह": 15
+    solah: 16
+    "सोलह": 16
+    satrah: 17
+    "सत्रह": 17
+    atharah: 18
+    "अठारह": 18
+    unnis: 19
+    "उन्नीस": 19
+    bees: 20
+    twenty: 20
+    "बीस": 20
+    pachchis: 25
+    "पच्चीस": 25
+    tees: 30
+    thirty: 30
+    "तीस": 30
+    chalis: 40
+    forty: 40
+    "चालीस": 40
+    pachas: 50
+    fifty: 50
+    "पचास": 50
+    sau: 100
+    hundred: 100
+    "सौ": 100
 
 validation_rules:        # see docs/POLICY_RULES.md for the full table
   - {id: P-STOCK,   tier: T1, check: stock_available}
@@ -66,6 +150,27 @@ ui:
   rep_screen_title: "Today's route"
   draft_labels: {customer: "Retailer", lines: "Items", total: "Order total"}
   erp_pages: [orders, customers, stock, approvals]
+
+# The model answers questions with these read-only tools; only update_order, request_approval,
+# confirm_order and undo_order can change a record, and only through the engine.
+read_tools: [list_customers, stock_check, recent_orders]
+# Tools served over MCP (docs/MCP_ARCHITECTURE.md). read: no effect. draft: only the session's
+# draft. gated: writes through the engine and is served only to a host that supplies a gate.
+access:
+  find_customer: read
+  find_sku: read
+  list_customers: read
+  stock_check: read
+  recent_orders: read
+  draft_order: draft
+  request_approval: gated
+  confirm_order: gated
+  undo_order: gated
+# What a client with no rep present may call. Never a draft or a write.
+http_tools: [find_customer, find_sku, list_customers, stock_check, recent_orders]
+# A voice turn of at least this many real words reaches the model even with no pack word in it.
+open_question_min_words: 3
+open_question_words: [kya, kitna, kitne, kitni, kaun, kaunsa, kaunse, kaise, kab, kahan, kyun, kuch, bata, batao, bataiye, dikhao, what, which, who, how, when, where, why, show, list, tell, stock, retailer, retailers, customer, customers, orders, balance, "என்ன", "எவ்வளவு", "எது", "யார்", "எங்கே", "க்யா", "कितना", "कितने", "कौन", "क्या", "बताओ"]
 
 prompt_fragments:
   role: "You are VaaniFlow, a voice assistant for a field sales rep of an FMCG distributor. You take retailer orders."

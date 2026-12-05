@@ -1,39 +1,59 @@
 import { lazy, Suspense } from 'react'
-import { NavLink, Navigate, Route, Routes } from 'react-router-dom'
+import { Link, NavLink, Navigate, Outlet, Route, Routes } from 'react-router-dom'
+import { useI18n } from './i18n'
 import Rep from './routes/Rep'
-import Trace from './routes/Trace'
-
 const Erp = lazy(() => import('./routes/Erp'))
+const Trace = lazy(() => import('./routes/Trace'))
+
+const icon = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true } as const
+
+/** VaaniFlow's own frame: a rail on a desktop, a slim bar on a phone. The ERP has a separate frame. */
+function VaaniFlowShell() {
+  const { t } = useI18n()
+  return (
+    <div className="vf">
+      <header className="vf-rail">
+        <NavLink className="vf-brand" to="/rep" aria-label="VaaniFlow, field sales">
+          <img src="/logo-mark.svg" alt="" width="40" height="40" />
+        </NavLink>
+        <nav className="vf-nav" aria-label="VaaniFlow">
+          <NavLink to="/rep">
+            <svg {...icon}><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>
+            <span>{t('nav.rep')}</span>
+          </NavLink>
+          <NavLink to="/trace">
+            <svg {...icon}><path d="M4 6h16M4 12h10M4 18h13" /></svg>
+            <span>{t('nav.trace')}</span>
+          </NavLink>
+        </nav>
+        <Link className="vf-erp" to="/erp" title="Open DistroOS, the ERP VaaniFlow writes to">
+          <img src="/distroos-mark.svg" alt="" width="24" height="24" />
+          <span>{t('nav.erp')}</span>
+        </Link>
+      </header>
+      <main className="vf-main"><Outlet /></main>
+    </div>
+  )
+}
 
 export default function App() {
   return (
-    <>
-      <header className="site-header">
-        <div className="header-inner">
-          <NavLink className="wordmark" to="/rep">
-            <span className="wordmark-icon" aria-hidden="true">V</span>
-            VaaniFlow
-          </NavLink>
-          <nav className="site-nav" aria-label="Main navigation">
-            <NavLink to="/rep">Rep</NavLink>
-            <NavLink to="/trace">Trace</NavLink>
-            <NavLink to="/erp">DistroOS</NavLink>
-          </nav>
-        </div>
-      </header>
-      <main className="page">
-        <Routes>
-          <Route path="/" element={<Navigate to="/rep" replace />} />
-          <Route path="/rep" element={<Rep />} />
-          <Route path="/trace" element={<Trace />} />
-          <Route path="/erp" element={
-            <Suspense fallback={<p className="panel notice" role="status">Loading Orders…</p>}>
-              <Erp />
-            </Suspense>
-          } />
-          <Route path="*" element={<Navigate to="/rep" replace />} />
-        </Routes>
-      </main>
-    </>
+    <Routes>
+      <Route path="/" element={<Navigate to="/rep" replace />} />
+      <Route element={<VaaniFlowShell />}>
+        <Route path="/rep" element={<Rep />} />
+        <Route path="/trace" element={
+          <Suspense fallback={<p className="panel notice" role="status">Loading trace…</p>}>
+            <Trace />
+          </Suspense>
+        } />
+      </Route>
+      <Route path="/erp" element={
+        <Suspense fallback={<p className="notice" role="status">Loading DistroOS…</p>}>
+          <Erp />
+        </Suspense>
+      } />
+      <Route path="*" element={<Navigate to="/rep" replace />} />
+    </Routes>
   )
 }

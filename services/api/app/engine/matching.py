@@ -73,6 +73,21 @@ class Match:
     on_route: bool
 
 
+def singular(word: str) -> str:
+    """Drop a plural s so "soaps" and "cases" meet "soap" and "case" (ASCII words only)."""
+    if len(word) > 3 and word.isascii() and word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
+
+
+def mass_unit(word: str) -> str:
+    return (
+        "kg"
+        if word in {"kg", "kilo", "kilos", "kilogram", "kilograms", "किलो", "किलोग्राम"}
+        else word
+    )
+
+
 def _forms(pack: ActionPack, words: tuple[str, ...], *, customer: bool) -> tuple[str, ...]:
     rules = pack.lexicon.get("customers", {}).get("normalise", [])
     if customer:
@@ -91,7 +106,10 @@ def _forms(pack: ActionPack, words: tuple[str, ...], *, customer: bool) -> tuple
         if isinstance(aliases, list):
             for alias in aliases:
                 canonical.setdefault(alias, unit)
-    return tuple(phonetic("kg" if word == "kilo" else canonical.get(word, word)) for word in words)
+    return tuple(
+        phonetic(mass_unit(canonical.get(word, canonical.get(singular(word), singular(word)))))
+        for word in words
+    )
 
 
 def _rank(
@@ -177,10 +195,10 @@ def rank_skus(
 
 
 def spoken_alias(transcript: str, name: str, aliases: list[str]) -> str | None:
-    words = tuple(phonetic(word) for word in tokens(transcript))
+    words = tuple(phonetic(mass_unit(singular(word))) for word in tokens(transcript))
     ordered = sorted([name, *aliases], key=lambda alias: -len(tokens(alias)))
     for alias in ordered:
-        phrase = tuple(phonetic(word) for word in tokens(alias))
+        phrase = tuple(phonetic(mass_unit(singular(word))) for word in tokens(alias))
         if contains(words, phrase) or (len(phrase) > 1 and "".join(phrase) in words):
             return alias
     return None

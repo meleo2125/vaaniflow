@@ -56,7 +56,7 @@ The active pack supplies the weights and margins separately for customers, SKUs,
 
 Proceed only when the top text score meets the configured floor and both the text lead and weighted lead meet the proceed margin. A weighted lead meeting the yes/no margin prompts the rep to confirm the top candidate. Otherwise ask for more detail. A single candidate is compared with a zero-score runner-up. Proceeding names the choice in read-back and does not grant write authority.
 
-A usual SKU quantity may be suggested from trusted history by asking the rep to confirm it. It never becomes a draft quantity automatically. The resolver does not infer prices, amounts or credit figures.
+A usual SKU quantity may be suggested from trusted history by asking the rep to confirm it. It never becomes a draft quantity automatically. A quantity the model calculates (D-79, for example 25 kg of 5 kg bags is 5 bags) is accepted only when every number in its `basis` was said by the rep in the last three turns or is in the product name, the sum equals the quantity, and the turn has rep words; the read-back says `(calculated from 25 divided by 5)`. A number from history is not one the rep said, so "same as last time" is a question to the rep. The resolver does not infer prices, amounts or credit figures.
 
 ## Idempotency
 `idempotency_key = sha256(session_id + draft_id + draft_version)`.

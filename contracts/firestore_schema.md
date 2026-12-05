@@ -15,6 +15,8 @@ Browser (`/erp`, `/trace`) has read-only access via security rules. All writes v
 
 Optional `dispatched_at` is the UTC Firestore Timestamp when the order was dispatched. Its presence makes the order ineligible for undo.
 
+Optional `replaces` (order ID) and `replaced_by` (order ID): when a confirmed order is undone and the rep re-enters it, the new order carries `replaces` = the undone order and the undone order carries `replaced_by` = the new order. Written by the engine on re-entry (D-66); a single linked transaction is later work.
+
 **ledger/{entry_id}**
 `customer_id`, `order_id`, `type` (`debit|credit|reversal`), `amount`, `reason`, `created_at`, `reverses?` (entry_id)
 

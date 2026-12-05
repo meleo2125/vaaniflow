@@ -31,6 +31,7 @@ Ravi's route today: 4. Customer `whatsapp` field: masked placeholder in the doc;
 |---|---|---|---|---|---|---|
 | SKU-ATTA-10 | Atta 10 kg bag | bag | 420 | 200 | 0 | atta, aata, आटा, 10 kilo atta, godhuma maavu |
 | SKU-ATTA-5 | Atta 5 kg bag | bag | 220 | 120 | 0 | chhota atta, 5 kilo atta |
+| SKU-ATTA-20 | Atta 20 kg bag | bag | 820 | 100 | 0 | bada atta, 20 kilo atta |
 | SKU-PARLEG-12 | Parle-G biscuits (12 packs) | case | 240 | 80 | 0 | Parle-G, parle ji, parle, पारले जी |
 | SKU-RICE-25 | Rice 25 kg bag | bag | 1350 | 40 | 0 | chawal, rice, चावल |
 | SKU-DAL-5 | Toor dal 5 kg bag | bag | 640 | 60 | 0 | dal, toor dal, अरहर |
