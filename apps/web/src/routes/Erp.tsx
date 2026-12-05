@@ -1,5 +1,5 @@
 import { collection, orderBy, query, where } from 'firebase/firestore'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import '../erp.css'
@@ -69,6 +69,7 @@ export default function Erp() {
   )
   const [token, setToken] = useState('')
   const demoApproval = useDemoApproval()
+  useEffect(() => { document.title = 'Back office · DistroOS' }, [])
   const { picks } = usePicks()
   const latest = picks[0]
   const progress = useJourney(latest?.sessionId ?? '')

@@ -7,7 +7,10 @@ const SPOKEN: Record<Stage['state'], string> = {
 
 /** Heard, Checked, Owner, Booked, Told: one order's way from the rep's voice to the record. */
 export default function JourneyStrip({ stages, title = 'Order progress', compact = false }: { stages: Stage[]; title?: string; compact?: boolean }) {
+  const now = stages.find((stage) => stage.state === 'waiting' || stage.state === 'stopped')
+    ?? [...stages].reverse().find((stage) => stage.state === 'done')
   return (
+    <>
     <ol className="journey" data-compact={compact} aria-label={title}>
       {stages.map((stage) => (
         <li key={stage.key} data-state={stage.state}>
@@ -17,5 +20,7 @@ export default function JourneyStrip({ stages, title = 'Order progress', compact
         </li>
       ))}
     </ol>
+    {compact && now && <p className="journey-now" data-state={now.state}>{now.label}: {now.note}</p>}
+    </>
   )
 }
