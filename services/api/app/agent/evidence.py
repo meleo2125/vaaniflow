@@ -24,11 +24,18 @@ _YES = {
     ("हां", "कर", "दो"),
     ("हां",),
     ("yes",),
+    ("यस",),
     ("ஆம்",),
     ("yes", "confirm"),
     ("haan", "confirm", "karo"),
 }
-_UNDO = {("undo",), ("wapas", "karo"), ("cancel", "karo"), ("वापस", "करो")}
+# A direct undo is the whole turn: an undo verb plus words that only soften or point at "this".
+_UNDO_VERBS = {"undo", "cancel", "wapas", "कैंसिल", "कैंसल", "वापस"}
+_UNDO_FILLER = {
+    "kar", "karo", "kardo", "do", "please", "plz", "ji", "ye", "yeh", "is", "isko", "ise",
+    "order", "abhi", "haan", "han", "ha", "haa", "ok", "okay",
+    "कर", "करो", "दो", "जी", "ये", "इस", "इसको", "इसे", "ऑर्डर", "आर्डर", "अभी", "हां", "हाँ",
+}  # fmt: skip
 
 
 def is_affirmative(text: str) -> bool:
@@ -36,7 +43,14 @@ def is_affirmative(text: str) -> bool:
 
 
 def is_undo_request(text: str) -> bool:
-    return not text.rstrip().endswith("?") and tokens(text) in _UNDO
+    """The rep's whole turn is an undo command for this order. "Both" or a name is not."""
+    words = set(tokens(text))
+    return (
+        "?" not in text
+        and "？" not in text
+        and bool(words & _UNDO_VERBS)
+        and words <= _UNDO_VERBS | _UNDO_FILLER
+    )
 
 
 def _units(pack: ActionPack, unit: str) -> set[str]:

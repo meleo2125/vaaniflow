@@ -1,0 +1,71 @@
+/*
+ * VaaniFlow design tokens. Every colour, size and duration in index.css comes from here.
+ * Direction A, clean assistant: white and near-white surfaces, deep ink, one brand green, marigold for
+ * "waiting" and red for "stop". Bold tight sans, hairline borders, no shadows, pill buttons.
+ */
+:root {
+  /* Colour: surfaces */
+  --paper: #f6f7f9;
+  --surface: #ffffff;
+  --surface-2: #f3f5f7;
+  --line: #e3e6ea;
+  --line-strong: #cdd3da;
+
+  /* Colour: ink */
+  --ink: #0b1220;
+  --ink-2: #475467;
+  --ink-3: #667085;
+  --on-ink: #f3f7f4;
+
+  /* Colour: brand and states (each state has a fill and a readable ink) */
+  --brand: #0b6b5c;
+  --brand-strong: #084f44;
+  --brand-tint: #e0f2ec;
+  --ok: #11553f;
+  --ok-tint: #dff2e8;
+  --wait: #6b4300;
+  --wait-tint: #fff1cf;
+  --marigold: #e8a317;
+  --stop: #b3261e;
+  --stop-tint: #fbe7e4;
+  --info: #264f8c;
+  --info-tint: #e6eefb;
+
+  /* Type */
+  --font-sans: "Geist", "Noto Sans Devanagari", "Noto Sans Tamil", system-ui, sans-serif;
+  --font-serif: var(--font-sans);
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace;
+  --text-xs: .75rem;
+  --text-sm: .875rem;
+  --text-md: 1rem;
+  --text-lg: 1.1875rem;
+  --text-xl: 1.5rem;
+  --text-2xl: 2.25rem;
+  --text-3xl: clamp(2.5rem, 6vw, 3.5rem);
+
+  /* Space (4 px base), radius, elevation */
+  --s1: .25rem;
+  --s2: .5rem;
+  --s3: .75rem;
+  --s4: 1rem;
+  --s5: 1.5rem;
+  --s6: 2rem;
+  --s7: 3rem;
+  --r-sm: .375rem;
+  --r-md: .75rem;
+  --r-lg: 1.25rem;
+  --lift: none;
+  --focus: 0 0 0 3px var(--surface), 0 0 0 5px var(--brand);
+
+  /* Motion: only for something that just changed */
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --dur: 180ms;
+  --dur-slow: 520ms;
+
+  color-scheme: light;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur: 1ms; --dur-slow: 1ms; }
+  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; }
+}

@@ -23,11 +23,35 @@ def test_models_cover_all_tools_and_input_fields() -> None:
         } == set(parameters.get("required", []))
 
 
+# The contract documents no `returns` for the Ops reads yet; these are the shapes the engine sends.
+SAMPLE_DATA = {
+    "list_pending_approvals": {"approvals": [], "total": 0},
+    "get_order": {
+        "order_id": "A-1000",
+        "customer_id": "C-001",
+        "customer_name": "Sharma General Store",
+        "status": "confirmed",
+        "total": 100,
+        "lines": [{"sku_id": "SKU-ATTA-10", "qty": 1, "price": 100, "line_total": 100}],
+        "placed_at": "2026-12-01T00:00:00+00:00",
+    },
+    "credit_exposure": {
+        "customer_id": "C-001",
+        "name": "Sharma General Store",
+        "status": "active",
+        "credit_limit": 40000,
+        "outstanding": 33600,
+        "available": 6400,
+        "overdue": 0,
+    },
+}
+
+
 @pytest.mark.parametrize("name", TOOLS)
 def test_tool_result_envelopes(name: str) -> None:
     _, output = TOOL_MODELS[name]
     adapter = TypeAdapter(output)
-    documented = TOOLS[name].get("returns", {}).get("data", {})
+    documented = TOOLS[name].get("returns", {}).get("data") or SAMPLE_DATA.get(name, {})
     success = {"ok": True, "code": "OK", "message": "Done", "data": documented}
     assert adapter.dump_python(adapter.validate_python(success), exclude_unset=True) == success
     assert "next" not in adapter.dump_python(adapter.validate_python(success))["data"]

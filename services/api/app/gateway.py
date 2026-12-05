@@ -23,9 +23,13 @@ from app.agent.tools import dispatch_batch, turn_evidence
 from app.agent.voice import VoiceSession, voice_lexicon
 from app.connectors.firestore import FirestoreConnector
 from app.engine.claims import error_message, rep_correction
+from app.engine.confidence import SpeechEvidence
 from app.engine.drafts import OrderEngine
 from app.engine.trace import TraceWriter, conversation_detail
+from app.mcp.host import McpToolHost
+from app.mcp.server import ALLOW
 from app.packs import load_pack
+from app.tokens import env_token
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -36,7 +40,7 @@ SUBPROTOCOL = "vaaniflow"
 
 
 def _authorized(ws: WebSocket) -> bool:
-    expected = os.getenv("DEMO_TOKEN")
+    expected = env_token("DEMO_TOKEN")
     offered = (
         ws.headers.get("x-demo-token", ""),
         ws.query_params.get("token", ""),
@@ -75,7 +79,13 @@ async def _error(ws: WebSocket, code: str, message: str) -> None:
 
 class TypedSession:
     def __init__(
-        self, ws: WebSocket, engine: OrderEngine, live: LiveSession, bridge: ApprovalBridge
+        self,
+        ws: WebSocket,
+        engine: OrderEngine,
+        live: LiveSession,
+        bridge: ApprovalBridge,
+        *,
+        mcp: bool = False,
     ) -> None:
         self.ws = ws
         self.engine = engine
@@ -83,6 +93,23 @@ class TypedSession:
         self.bridge = bridge
         self.shown_readback: tuple[str, int] | None = None
         self.lock = asyncio.Lock()
+        self.current_evidence = SpeechEvidence()
+        self.host = (
+            McpToolHost(engine, gate=self._mcp_gate, evidence=lambda: self.current_evidence)
+            if mcp
+            else None
+        )
+
+    def _mcp_gate(self, name: str, args: dict[str, object]) -> object:
+        """A typed yes is handled here, never by the model, so the model may not confirm."""
+        if name == "confirm_order":
+            return {
+                "ok": False,
+                "code": "NO_USER_CONFIRMATION",
+                "message": "Only the rep's own yes confirms an order.",
+                "data": {"next": "Speak the read-back, ask 'Confirm karun?' and wait for the rep."},
+            }
+        return ALLOW
 
     async def _agent_text(self, text: str) -> None:
         await self.ws.send_json({"type": "transcript.agent", "text": text, "final": True})
@@ -137,7 +164,7 @@ class TypedSession:
         if not is_yes:
             # Only a direct yes right after the displayed read-back may confirm it.
             self.shown_readback = None
-        self.engine.record_user_turn(text if is_yes else "")
+        self.engine.record_user_turn(text if is_yes else "", heard=text)
         await self.ws.send_json(
             {"type": "transcript.user", "text": text, "lang": "hi-en", "final": True}
         )
@@ -164,18 +191,17 @@ class TypedSession:
 
         if is_undo_request(text):
             # A spoken undo of this session's order does not depend on the model calling the tool.
-            undone = await asyncio.to_thread(
-                partial(self.engine.undo_order, {}, own_session_only=True)
-            )
-            if undone.ok or undone.code != "NOT_FOUND":
+            undone = await asyncio.to_thread(self.engine.request_undo, text)
+            if undone.ok or undone.code in ("UNDO_NOT_ALLOWED", "INTERNAL_ERROR"):
                 await self._agent_text(
                     await self._order_reply("undo_order", undone.model_dump(mode="json"))
                 )
                 await self.ws.send_json({"type": "state", "value": "listening"})
                 return
-            # Nothing was confirmed here: "cancel karo" may mean the draft, so the model handles it.
+            # Nothing to undo here, or the engine wants a yes first: the model handles the turn.
 
         evidence = await asyncio.to_thread(turn_evidence, self.engine, text, uuid4().hex)
+        self.current_evidence = evidence
         self.engine.hear(evidence)
         await self.live.send_client_content(
             turns=types.Content(role="user", parts=[types.Part(text=text)]),
@@ -186,6 +212,7 @@ class TypedSession:
         model_text: list[str] = []
         authoritative: str | None = None
         lookup_result: str | None = None
+        quantity_ask: str | None = None
         last_status: types.InteractionStatus | None = None
         last_reason: types.TurnCompleteReason | None = None
         tool_count = 0
@@ -195,12 +222,17 @@ class TypedSession:
             if message.tool_call:
                 responses = []
                 calls = message.tool_call.function_calls or []
-                batch = await dispatch_batch(self.engine, calls, evidence)
+                batch = await dispatch_batch(
+                    self.engine,
+                    calls,
+                    evidence,
+                    caller=self.host.call if self.host else None,
+                )
                 for call, result in zip(calls, batch, strict=True):
                     tool_count += 1
                     data = result["data"]
                     assert isinstance(data, dict)
-                    if call.name == "update_order":
+                    if call.name in ("update_order", "draft_order"):
                         if result["ok"]:
                             await self.ws.send_json(draft_event(data))
                         if not result["ok"]:
@@ -215,6 +247,12 @@ class TypedSession:
                             )
                         elif data.get("low_confidence_slots"):
                             authoritative = self._clarification(data["low_confidence_slots"])
+                        elif data.get("confirm_quantity"):
+                            # The model asks, following data.next; this is the fallback.
+                            quantity_ask = (
+                                f"{', '.join(data['confirm_quantity'])} ki quantity usual se "
+                                "kaafi alag hai. Kya yahi quantity chahiye? Dobara bata dijiye."
+                            )
                         elif data.get("requires_approval"):
                             reasons = " ".join(issue["message"] for issue in data["issues"])
                             authoritative = (
@@ -294,9 +332,12 @@ class TypedSession:
         if readback and current and readback[:2] == (current.id, current.version):
             await self._agent_text(f"{readback[2]} Confirm karun?")
             self.shown_readback = (current.id, current.version)
-        elif reply := (authoritative or "".join(spoken).strip() or "".join(model_text).strip()):
+        elif reply := (
+            authoritative or "".join(spoken).strip() or "".join(model_text).strip() or quantity_ask
+        ):
             # Engine-written replies are facts; only the model's own words can claim too much.
-            claim = None if authoritative else self.engine.check_claim(reply, evidence.turn_id)
+            own_words = reply not in (authoritative, quantity_ask)
+            claim = self.engine.check_claim(reply, evidence.turn_id) if own_words else None
             if claim is None:
                 await self._agent_text(reply)
             else:
@@ -359,11 +400,16 @@ class TypedSession:
             await self._approval_event(await self.bridge.events.get())
 
     async def run(self) -> None:
+        if self.host:
+            await self.host.start()
         pump = asyncio.create_task(self._pump_approvals())
         try:
             await self._frames()
         finally:
             pump.cancel()
+            await asyncio.gather(pump, return_exceptions=True)
+            if self.host:
+                await self.host.stop()
 
     async def _frames(self) -> None:
         while True:
@@ -462,7 +508,12 @@ async def rep_socket(ws: WebSocket) -> None:
             datetime.now(ZoneInfo("Asia/Kolkata")),
             route_customers,
             voice=voice,
-            catalog=catalog_block(local_customers, skus) if order_tool() == "slate" else None,
+            catalog=(
+                catalog_block(local_customers, skus, mcp=order_tool() == "mcp")
+                if order_tool() in ("slate", "mcp")
+                else None
+            ),
+            mcp=order_tool() == "mcp",
         )
         connection = (
             open_live(model, pack, prompt, voice=True) if voice else open_live(model, pack, prompt)
@@ -473,9 +524,11 @@ async def rep_socket(ws: WebSocket) -> None:
             )
             if voice:
                 lexicon = voice_lexicon(engine, customers, skus)
-                await VoiceSession(ws, engine, live, lexicon, bridge).run()
+                await VoiceSession(
+                    ws, engine, live, lexicon, bridge, mcp=order_tool() == "mcp"
+                ).run()
             else:
-                await TypedSession(ws, engine, live, bridge).run()
+                await TypedSession(ws, engine, live, bridge, mcp=order_tool() == "mcp").run()
         await ws.close()
     except WebSocketDisconnect:
         pass

@@ -3,6 +3,7 @@
 from datetime import datetime
 
 from firebase_admin.firestore import Client, Transaction, transactional
+from google.cloud.firestore_v1.base_document import DocumentSnapshot
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.engine.catalog import Customer, Sku
@@ -21,11 +22,10 @@ def commit_undo(
 ) -> tuple[str, UndoOrderData | None]:
     orders = client.collection("orders")
     if order_id is None:
-        last = max(
-            orders.where(filter=FieldFilter("session_id", "==", session_id)).stream(),
-            key=lambda doc: (doc.get("created_at"), doc.id),
-            default=None,
-        )
+        mine = list(orders.where(filter=FieldFilter("session_id", "==", session_id)).stream())
+        # The latest order that can still be undone, so a second undo reaches the one before.
+        live = [doc for doc in mine if doc.get("status") == "confirmed"]
+        last = max(live, key=lambda doc: (doc.get("created_at"), doc.id), default=None)
         if last is None:
             return "NOT_FOUND", None
         order_id = last.id
@@ -41,6 +41,27 @@ def commit_undo(
     if stored is None or stored.get("status") != "undone":
         return "INTERNAL_ERROR", None
     return "OK", UndoOrderData(order_id=order_id, status="undone")
+
+
+def latest_confirmed(client: Client, session_id: str) -> tuple[str, int, str, bool] | None:
+    """This session's newest still-confirmed order: (id, total, customer name, is it also the
+    newest order of any status). A newer pending, delivered or undone order makes that False."""
+    docs = list(
+        client.collection("orders")
+        .where(filter=FieldFilter("session_id", "==", session_id))
+        .stream()
+    )
+
+    def key(doc: DocumentSnapshot) -> tuple[datetime, str]:
+        return doc.get("created_at"), doc.id
+
+    live = [doc for doc in docs if doc.get("status") == "confirmed"]
+    if not live:
+        return None
+    last = max(live, key=key)
+    row = client.collection("customers").document(last.get("customer_id")).get().to_dict() or {}
+    name = str(row.get("name") or last.get("customer_id"))
+    return last.id, last.get("total"), name, key(max(docs, key=key)) == key(last)
 
 
 @transactional

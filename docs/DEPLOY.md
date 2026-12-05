@@ -69,6 +69,10 @@ done
 If a secret already exists, `create` fails and nothing is overwritten.
 Optional `OWNER_TOKEN` (secret `vaaniflow-OWNER_TOKEN`, same pattern): the owner's credential for `POST /api/approvals/{id}/resolve`, separate from the rep's `DEMO_TOKEN`. Without it that endpoint is closed and approvals resolve only from the WhatsApp tap.
 
+Optional `MCP_TOKEN`: the bearer token for the read-only MCP endpoint `POST /mcp` (stateless streamable HTTP, JSON). It serves only `find_customer`, `find_sku`, `list_customers`, `stock_check` and `recent_orders`, from an engine with no Firestore client. Without `MCP_TOKEN` the route answers 404 and no engine is built. It is separate from `DEMO_TOKEN` and `OWNER_TOKEN`; neither opens it. Clients send `Authorization: Bearer <token>`. Local check: set `MCP_TOKEN` in the shell that starts uvicorn, then `claude mcp add --transport http vaaniflow http://127.0.0.1:8080/mcp --header "Authorization: Bearer $MCP_TOKEN"`. Not set on Cloud Run yet.
+
+Ops agent (S6): `OPS_MCP_TOKEN` (bearer for `POST /mcp/ops`, which serves only `get_order`, `credit_exposure`, `list_pending_approvals`; 404 when unset, separate from `MCP_TOKEN`), `OPS_MODEL` (a text model your key can use; no default, nothing is hard-coded), and `OWNER_TOKEN` for `POST /api/ops/ask`. The agent calls its own `/mcp/ops` on `127.0.0.1:$PORT` unless `OPS_MCP_URL` is set. Missing `OPS_MODEL` or `OPS_MCP_TOKEN` gives 503 naming the variable. Check: `OWNER_TOKEN=... uv run python ../../scripts/ops_check.py http://127.0.0.1:8080 --project demo-no-project`. Not set on Cloud Run yet; the Cloud Run check completes S6 (WP-6.1).
+
 ## 3b. Firestore indexes (the emulator does not enforce them; Cloud Firestore does)
 Without the `orders` index the first draft fails with `FailedPrecondition` and the rep session closes with `INTERNAL_ERROR`. The three indexes in `firestore.indexes.json`:
 ```bash
@@ -125,4 +129,51 @@ gcloud run services delete $S --project=$P --region=$R                # remove t
 ```bash
 gcloud run services update $S --project=$P --region=$R --update-env-vars=TRACE_CONVERSATION=true
 gcloud run services update $S --project=$P --region=$R --remove-env-vars=TRACE_CONVERSATION
+```
+
+## 9. Ops agent (S6) on Cloud Run
+Completes S6 (WP-6.1). Same rules as the top of this file: each command only after the owner says yes to it. A source deploy with `--update-secrets` and `--update-env-vars` adds to what the service already has; it does not replace it (do **not** use `--set-secrets`, it would drop `OWNER_TOKEN`). `ORDER_TOOL` stays unset, so the rep's voice path is unchanged; the MCP gateways are dormant code. `MCP_TOKEN` stays unset, so `/mcp` (catalog reads) is off in the cloud; only `/mcp/ops` is turned on.
+
+Variables: as in the top of this file (`P`, `R`, `S`, `SA`). Previous revision for rollback: `vaaniflow-00008-7cq`.
+
+**9.1 Read only: what the service has now** (names only, no secret values)
+```bash
+gcloud run services describe $S --project=$P --region=$R --format='yaml(spec.template.spec.containers[0].env)' | grep -E 'name:' 
+gcloud run revisions list --service=$S --project=$P --region=$R --limit=3
+```
+
+**9.2 Probe: does Vertex answer a text model in the service's location?** Uses your Application Default Credentials; one tiny request. `<LOC>` is the service's current `GOOGLE_CLOUD_LOCATION` from 9.1.
+```bash
+cd services/api
+GOOGLE_GENAI_USE_VERTEXAI=true GOOGLE_CLOUD_PROJECT=$P GOOGLE_CLOUD_LOCATION=<LOC> \
+  uv run python -c "from google import genai; c = genai.Client(); print(c.models.generate_content(model='gemini-2.5-flash', contents='Reply with the word ok').text)"
+```
+If it fails with a model or location error, that model is not served there: try another model name before changing anything on the service. The model that works becomes `OPS_MODEL`.
+
+**9.3 Create the ops token** (random, never printed) and let the service read it
+```bash
+openssl rand -hex 24 | tr -d '\n' | gcloud secrets create vaaniflow-OPS_MCP_TOKEN --project=$P --replication-policy=automatic --data-file=-
+gcloud secrets add-iam-policy-binding vaaniflow-OPS_MCP_TOKEN --project=$P --member=serviceAccount:$SA --role=roles/secretmanager.secretAccessor
+```
+
+**9.4 Deploy the code and the two settings in one revision** (from the repo root, branch `wp-mcp-tool-server`)
+```bash
+gcloud run deploy $S --project=$P --region=$R --source=. \
+  --update-secrets=OPS_MCP_TOKEN=vaaniflow-OPS_MCP_TOKEN:latest \
+  --update-env-vars=OPS_MODEL=<the model from 9.2>
+export URL=$(gcloud run services describe $S --project=$P --region=$R --format='value(status.url)')
+curl -s $URL/health        # {"status":"ok"}
+```
+
+**9.5 Measured check against Cloud Firestore** (read-only on the data; the agent makes only read calls). `OWNER_TOKEN` is read into your shell without printing:
+```bash
+export OWNER_TOKEN=$(gcloud secrets versions access latest --secret=vaaniflow-OWNER_TOKEN --project=$P)
+cd services/api && uv run python ../../scripts/ops_check.py $URL --project=$P
+```
+Expect the same checks as the local run. "Every pending approval is named" is measured only if an approval is pending; creating one on the cloud sends a real WhatsApp message to the owner, so do that only with the owner's explicit OK for that run.
+
+**9.6 Roll back or turn it off**
+```bash
+gcloud run services update-traffic $S --project=$P --region=$R --to-revisions=vaaniflow-00008-7cq=100     # previous code
+gcloud run services update $S --project=$P --region=$R --remove-env-vars=OPS_MODEL --remove-secrets=OPS_MCP_TOKEN   # ops route back to 404
 ```

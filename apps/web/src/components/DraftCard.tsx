@@ -1,39 +1,69 @@
 import { money } from '../format'
 import type { Draft } from '../draft'
+import { useI18n } from '../i18n'
+import type { Key } from '../i18n/strings'
 
 export type Approval = { id: string; status: string }
+export type PlacedOrder = { id: string; status: string }
 
-const APPROVAL_LABELS: Record<string, string> = {
-  pending: 'Waiting for the owner',
-  approved: 'Owner approved',
-  rejected: 'Owner rejected',
+const APPROVAL_KEYS: Record<string, Key> = {
+  pending: 'ap.pending',
+  approved: 'ap.approved',
+  rejected: 'ap.rejected',
+}
+
+type Tone = 'draft' | 'ok' | 'wait' | 'stop' | 'quiet'
+export const STAMPS: Record<string, { key: Key; tone: Tone }> = {
+  confirmed: { key: 's.confirmed', tone: 'ok' },
+  delivered: { key: 's.delivered', tone: 'ok' },
+  pending_approval: { key: 's.pending', tone: 'wait' },
+  rejected: { key: 's.rejected', tone: 'stop' },
+  delivery_failed: { key: 's.notDelivered', tone: 'stop' },
+  undone: { key: 's.undone', tone: 'quiet' },
 }
 
 type Props = {
   draft: Draft
   approval: Approval | null
+  order: PlacedOrder | null
   claim: string
   onDismissClaim: () => void
 }
 
-export default function DraftCard({ draft, approval, claim, onDismissClaim }: Props) {
-  const over = draft.credit !== null && draft.credit.projected > draft.credit.limit
+export default function DraftCard({ draft, approval, order, claim, onDismissClaim }: Props) {
+  const { t } = useI18n()
+  const credit = draft.credit
+  const over = credit !== null && credit.projected > credit.limit
+  const used = credit && credit.limit > 0 ? Math.min(100, Math.round((credit.projected / credit.limit) * 100)) : 0
+  const stamp = order ? (STAMPS[order.status] ?? null) : null
   return (
-    <article className="draft-card" aria-label="Current order draft">
+    <article className="voucher" aria-label={t('v.aria')}>
       {claim && (
         <div className="claim-flag" role="alert">
-          <strong>Not confirmed.</strong> {claim}
-          <button type="button" onClick={onDismissClaim}>Dismiss</button>
+          <strong>{t('claim.notConfirmed')}</strong> {claim}
+          <button type="button" onClick={onDismissClaim}>{t('claim.dismiss')}</button>
         </div>
       )}
-      <header>
-        <h2>{draft.customerName ?? 'Retailer not chosen yet'}</h2>
-        <span className="draft-version">Draft v{draft.version}</span>
+      <header className="voucher-head">
+        <div>
+          <h2>{draft.customerName ?? t('v.noCustomer')}</h2>
+          <p className="voucher-meta">{t('v.meta', { n: draft.version })}</p>
+        </div>
+        <div
+          className="stamp"
+          key={order ? `${order.id}:${order.status}` : 'draft'}
+          data-tone={stamp ? stamp.tone : 'draft'}
+          role="status"
+        >
+          {order ? (stamp ? t(stamp.key) : order.status) : t('s.draft')}
+          {order && <small>{order.id}</small>}
+        </div>
       </header>
-      {draft.lines.length > 0 && (
-        <table aria-label="Draft lines">
+      <hr className="voucher-rule" />
+      {draft.lines.length > 0 ? (
+        <table aria-label={t('v.lines')}>
           <thead>
-            <tr><th scope="col">Item</th><th scope="col" className="amount">Qty</th><th scope="col" className="amount">Amount</th></tr>
+            <tr><th scope="col">{t('v.item')}</th><th scope="col" className="amount">{t('v.qty')}</th><th scope="col" className="amount">{t('v.amount')}</th></tr>
           </thead>
           <tbody>
             {draft.lines.map((line) => (
@@ -44,18 +74,20 @@ export default function DraftCard({ draft, approval, claim, onDismissClaim }: Pr
               </tr>
             ))}
           </tbody>
-          <tfoot>
-            <tr><th scope="row" colSpan={2}>Total</th><td className="amount">{money.format(draft.total)}</td></tr>
-          </tfoot>
         </table>
+      ) : (
+        <p className="hint">{t('v.noItems')}</p>
       )}
-      {draft.credit && (
-        <p className="draft-credit" data-over={over}>
-          Credit: {money.format(draft.credit.projected)} of {money.format(draft.credit.limit)} limit
-        </p>
+      <hr className="voucher-rule" />
+      <p className="voucher-total"><span>{t('v.total')}</span><strong>{money.format(draft.total)}</strong></p>
+      {credit && (
+        <div className="credit" data-over={over}>
+          {t('v.credit', { used: money.format(credit.projected), limit: money.format(credit.limit) })}{over && t('v.over')}
+          <div className="credit-bar" aria-hidden="true"><i style={{ '--w': `${used}%` } as React.CSSProperties} /></div>
+        </div>
       )}
       {draft.issues.length > 0 && (
-        <ul className="draft-issues" aria-label="Checks">
+        <ul className="draft-issues" aria-label={t('v.checks')}>
           {draft.issues.map((issue) => (
             <li key={issue.code}><span className="tier" data-tier={issue.tier}>{issue.tier}</span> {issue.message}</li>
           ))}
@@ -63,7 +95,7 @@ export default function DraftCard({ draft, approval, claim, onDismissClaim }: Pr
       )}
       {approval && (
         <p className="draft-approval" data-status={approval.status} role="status">
-          {approval.id} · {APPROVAL_LABELS[approval.status] ?? approval.status}
+          {approval.id} · {APPROVAL_KEYS[approval.status] ? t(APPROVAL_KEYS[approval.status]) : approval.status}
         </p>
       )}
     </article>

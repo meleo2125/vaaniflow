@@ -17,6 +17,7 @@ class ErpConnector(Protocol):
     def get_order(self, order_id: str) -> Record | None: ...
     def list_recent_orders(self, customer_id: str, since: datetime) -> list[Record]: ...
     def get_delivery(self, order_id: str) -> Record | None: ...
+    def list_pending_approvals(self) -> list[Record]: ...
 
 
 class FirestoreConnector:
@@ -49,6 +50,15 @@ class FirestoreConnector:
 
     def get_delivery(self, order_id: str) -> Record | None:
         return self._get("deliveries", order_id, "order_id")
+
+    def list_pending_approvals(self) -> list[Record]:
+        pending = (
+            self._client.collection("approvals")
+            .where(filter=FieldFilter("status", "==", "pending"))
+            .order_by("created_at")
+            .limit(50)
+        )
+        return [self._record(snapshot, "approval_id") for snapshot in pending.stream()]
 
     def _get(self, collection: str, document_id: str, id_field: str) -> Record | None:
         if not document_id or "/" in document_id or document_id in (".", ".."):

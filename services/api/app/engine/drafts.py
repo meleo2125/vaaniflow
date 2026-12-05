@@ -14,7 +14,7 @@ from typing import Concatenate
 from firebase_admin.firestore import Client
 from pydantic import ValidationError
 
-from app.agent.evidence import is_consent
+from app.agent.evidence import is_affirmative, is_consent, is_undo_request
 from app.connectors.firestore import ErpConnector, Record
 from app.engine import approvals
 from app.engine.catalog import Customer, Sku
@@ -24,9 +24,9 @@ from app.engine.confidence import SpeechEvidence
 from app.engine.disambiguation import Candidate, ResolutionContext, resolve_entity
 from app.engine.matching import spoken_alias
 from app.engine.policy import OrderPolicy
-from app.engine.slate import WINDOW, Slate, SlateMerge
+from app.engine.slate import WINDOW, Slate, SlateMerge, spoken_numbers
 from app.engine.trace import TraceSink, best_effort, emit
-from app.engine.undo import ALREADY_DISPATCHED, commit_undo
+from app.engine.undo import ALREADY_DISPATCHED, commit_undo, latest_confirmed
 from app.engine.validate import OrderValidationData, evaluate_draft
 from app.packs import ActionPack
 from app.tool_models import (
@@ -34,15 +34,23 @@ from app.tool_models import (
     ApprovalReason,
     ConfirmOrderData,
     ConfirmOrderInput,
+    CreditExposureData,
+    CustomerInput,
     CustomerMatch,
     DraftData,
+    DraftOrderData,
     EditDraftLineInput,
     FindCustomerData,
     FindSkuData,
+    GetOrderData,
     ListCustomersData,
+    ListCustomersInput,
     OpenToolData,
+    OrderInput,
     OrderLine,
     OrderRow,
+    PendingApprovalRow,
+    PendingApprovalsData,
     ReadbackData,
     RecentOrdersData,
     RequestApprovalData,
@@ -53,6 +61,7 @@ from app.tool_models import (
     SlateLine,
     StockCheckData,
     StockRow,
+    StoredOrderLine,
     ToolFailure,
     ToolResult,
     ToolSuccess,
@@ -189,6 +198,9 @@ class OrderEngine:
         self.on_approval = on_approval
         self.approval_offer: tuple[str, int, int] | None = None
         self.user_turns = 0
+        # The order the rep was asked to undo and the rep turn it was asked on: (order_id, turn).
+        self.undo_offer: tuple[str, int] | None = None
+        self.undo_spent_turn: int | None = None
         self.draft: Draft | None = None
         self.slate = Slate()
         # The rep's last turns, tool call or not (D-82): the evidence window for update_order.
@@ -199,7 +211,12 @@ class OrderEngine:
         self.last_version = 0
         self.slate_draft = False
         self.last_user_turn: tuple[datetime, str] | None = None
+        # What the rep actually said on the latest turn, whether or not it was a confirmation.
+        self.last_heard = ""
         self.claims = ClaimLedger()
+        # The exact order whose unusual quantity the rep was asked to confirm, and the rep turn
+        # it was asked on (draft_order): (customer_id, ((sku_id, qty), ...), turn).
+        self.anomaly_asked: tuple[str, tuple[tuple[str, int], ...], int] | None = None
 
     def check_claim(self, text: str, turn_id: str | None) -> Claim | None:
         """Flag the first completion claim in the agent's words that no tool result supports."""
@@ -305,13 +322,10 @@ class OrderEngine:
             ),
         )
 
-    @_traced
-    def upsert_draft(
-        self,
-        proposal: dict[str, object],
-        *,
-        evidence: SpeechEvidence = NO_SPEECH,
-    ) -> ToolResult[DraftData]:
+    def _build_draft(
+        self, proposal: dict[str, object], evidence: SpeechEvidence, version: int
+    ) -> Draft | ToolFailure:
+        """Check an order's ids and quantities against the ERP and price it at master prices."""
         try:
             args = UpsertDraftInput.model_validate(proposal)
         except ValidationError:
@@ -351,16 +365,176 @@ class OrderEngine:
             if row is None:
                 return _failure("NOT_FOUND", "A draft product could not be found.")
             lines.append(Sku.model_validate(row).order_line(line.sku_id, line.qty))
-        self.draft = Draft(
+        return Draft(
             id=self.draft_id,
-            version=1 if self.draft is None else self.draft.version + 1,
+            version=version,
             customer_id=args.customer_id,
             lines=lines,
             customer_evidence=evidence,
             sku_evidence=dict.fromkeys(ids, evidence),
             qty_evidence=dict.fromkeys(ids, evidence),
         )
-        return self._draft_result(self.draft)
+
+    @_traced
+    def upsert_draft(
+        self,
+        proposal: dict[str, object],
+        *,
+        evidence: SpeechEvidence = NO_SPEECH,
+    ) -> ToolResult[DraftData]:
+        built = self._build_draft(
+            proposal, evidence, 1 if self.draft is None else self.draft.version + 1
+        )
+        if isinstance(built, ToolFailure):
+            return built
+        self.draft = built
+        return self._draft_result(built)
+
+    @_traced
+    def draft_order(
+        self,
+        proposal: dict[str, object],
+        *,
+        evidence: SpeechEvidence = NO_SPEECH,
+    ) -> ToolResult[DraftOrderData]:
+        """The whole order in one call: check it, price it and, when it is clean, read it back.
+
+        Ids come from the ERP, so what the transcript heard is a note and never a veto. The
+        order still commits only after the read-back, a later rep turn and, for T2, approval.
+        """
+        current = self.draft
+        version = max(current.version if current else 0, self.last_version) + 1
+        built = self._build_draft(proposal, evidence, version)
+        if isinstance(built, ToolFailure):
+            return built
+        if self.replaces and built.customer_id != self.amending_customer:
+            self.replaces = self.amending_customer = None  # a different retailer is a new order
+        unchanged = (
+            current is not None
+            and current.customer_id == built.customer_id
+            and [(ln.sku_id, ln.qty) for ln in current.lines]
+            == [(ln.sku_id, ln.qty) for ln in built.lines]
+        )
+        signature = (
+            built.customer_id,
+            tuple(sorted((line.sku_id, line.qty) for line in built.lines)),
+        )
+        repeated = self._quantity_confirmed(built, signature)
+        if unchanged:
+            assert current is not None
+            self.draft = replace(current, repeated_anomalies=current.repeated_anomalies | repeated)
+        else:
+            self._supersede_approval()
+            self.slate_draft = True
+            # An undo of this order restores the retailer, so the next order can amend it.
+            self.slate.customer_id = built.customer_id
+            self.draft = replace(built, repeated_anomalies=repeated)
+        checked = self.validate_draft(evidence=evidence, advisory=True)
+        if not checked.ok:
+            return checked
+        draft = self.draft
+        assert draft is not None and draft.validation is not None
+        validation = draft.validation
+        if validation.low_confidence_slots and (
+            self.anomaly_asked is None or self.anomaly_asked[:2] != signature
+        ):
+            self.anomaly_asked = (*signature, self.user_turns)
+        approved = validation.requires_approval and self._approved(draft)
+        clean = not validation.blocked and (not validation.requires_approval or approved)
+        if not clean and draft.readback_version is not None:
+            # Blocked, or now needs an approval it has not got: the earlier read-back is void.
+            self.draft = draft = replace(draft, readback_version=None, readback_at=None)
+        self.undo_offer = None
+        self.approval_offer = None
+        if (
+            validation.requires_approval
+            and not validation.blocked
+            and not validation.low_confidence_slots
+            and draft.approval_id is None
+        ):
+            self.approval_offer = (draft.id, draft.version, self.user_turns)
+        notes = self._transcript_notes(draft, validation.unheard) if evidence.transcript else []
+        speak = None
+        if clean and not validation.low_confidence_slots:
+            if draft.readback_version == draft.version:
+                speak = self._readback_text(draft)
+            else:
+                readback = self.readback()
+                speak = readback.data.speak if readback.ok else None
+                draft = self.draft or draft
+        customer = self.erp.get_customer(draft.customer_id)
+        assert customer is not None
+        return ToolSuccess[DraftOrderData](
+            ok=True,
+            code="OK",
+            message="Order checked.",
+            data=DraftOrderData(
+                draft_id=draft.id,
+                version=draft.version,
+                state="readback_pending" if speak else "validated",
+                customer=SlateCustomer(
+                    customer_id=draft.customer_id, name=Customer.model_validate(customer).name
+                ),
+                lines=draft.lines,
+                total=draft.total,
+                credit=validation.credit,
+                issues=validation.issues,
+                requires_approval=validation.requires_approval,
+                blocked=validation.blocked,
+                speak=speak,
+                notes=notes or None,
+                confirm_quantity=[
+                    line.name
+                    for line in draft.lines
+                    if line.sku_id
+                    in {s.sku_id for s in validation.low_confidence_slots if s.slot == "qty"}
+                ]
+                or None,
+                next=(
+                    "Speak the speak field exactly, ask 'Confirm karun?' and wait for the rep."
+                    if speak
+                    else validation.next
+                ),
+            ),
+        )
+
+    def _quantity_confirmed(
+        self, draft: Draft, signature: tuple[str, tuple[tuple[str, int], ...]]
+    ) -> frozenset[str]:
+        """Lines whose unusual quantity the rep has confirmed: this exact order, resent after a
+        later rep turn that says yes or says the quantity again. Noise or a no does not count."""
+        asked = self.anomaly_asked
+        if asked is None or asked[:2] != signature or self.user_turns <= asked[2]:
+            return frozenset()
+        said = self.last_heard
+        numbers = spoken_numbers(said, self.pack)
+        if not (is_affirmative(said) or is_consent(said)):
+            return frozenset(line.sku_id for line in draft.lines if line.qty in numbers)
+        return frozenset(line.sku_id for line in draft.lines)
+
+    def _transcript_notes(self, draft: Draft, slots: list) -> list[str]:
+        """Say which words the transcript did not back; the trace keeps it for the metrics."""
+        names = {line.sku_id: line.name for line in draft.lines}
+        customer = self.erp.get_customer(draft.customer_id)
+        retailer = str(customer["name"]) if customer else "the retailer"
+        prefix = "The transcript did not clearly contain"
+        notes = [
+            f"{prefix} {retailer}."
+            if slot.slot == "customer"
+            else f"{prefix} {names.get(slot.sku_id, 'a product')}."
+            for slot in slots
+        ]
+        if notes:
+            self.emit_trace(
+                self.session_id,
+                "policy",
+                "rule",
+                "transcript_mismatch",
+                "warn",
+                0,
+                {"slots": [slot.model_dump(mode="json") for slot in slots]},
+            )
+        return notes
 
     @_traced
     def edit_draft_line(
@@ -412,7 +586,7 @@ class OrderEngine:
 
     @_traced
     def validate_draft(
-        self, *, evidence: SpeechEvidence | None = None
+        self, *, evidence: SpeechEvidence | None = None, advisory: bool = False
     ) -> ToolResult[OrderValidationData]:
         draft = self.draft
         if draft is None or not draft.lines:
@@ -426,6 +600,7 @@ class OrderEngine:
             self.clock(),
             self.route,
             evidence,
+            advisory=advisory,
         )
         if self.draft is not draft:
             return _failure("INVALID_STATE", "The draft changed during validation. Validate again.")
@@ -453,10 +628,19 @@ class OrderEngine:
         if evidence.transcript and not (self.heard and self.heard[-1].turn_id == evidence.turn_id):
             self.heard.append(evidence)
 
-    def record_user_turn(self, final_transcript: str) -> None:
-        """Record a final input turn from the trusted session, outside model tool calls."""
+    def record_user_turn(
+        self, final_transcript: str, *, heard: str | None = None, junk: bool = False
+    ) -> None:
+        """Record a final input turn from the trusted session, outside model tool calls.
+
+        `final_transcript` is what may confirm an order: the gateways pass "" unless the turn is a
+        yes to a shown read-back. `heard` is the rep's real words, for the quantity check."""
         self.user_turns += 1
+        if junk and self.undo_offer is not None:
+            # An unclear turn holds no words, so the rep's next real turn still answers the offer.
+            self.undo_offer = (self.undo_offer[0], self.undo_offer[1] + 1)
         self.last_user_turn = (self.clock(), final_transcript.strip())
+        self.last_heard = (final_transcript if heard is None else heard).strip()
 
     @_traced
     def readback(self) -> ToolResult[ReadbackData]:
@@ -679,8 +863,22 @@ class OrderEngine:
         return self.erp.list_customers(), self.erp.list_skus()
 
     @_traced
-    def list_customers(self) -> ToolResult[ListCustomersData]:
-        """Read only: who the retailers are. No credit or balance figures."""
+    def list_customers(
+        self, proposal: dict[str, object] | None = None
+    ) -> ToolResult[ListCustomersData]:
+        """Read only: one short page of retailers, today's route first. No money figures."""
+        try:
+            page = ListCustomersInput.model_validate(proposal or {})
+        except ValidationError:
+            return _failure(
+                "INVALID_STATE",
+                "Use a limit from 1 to 10 and an offset of 0 or more.",
+            )
+        records = sorted(
+            self.erp.list_customers(),
+            key=lambda record: (record.get("route") != self.route, str(record["name"])),
+        )
+        end = page.offset + page.limit
         rows = [
             RetailerRow(
                 customer_id=str(record["customer_id"]),
@@ -688,13 +886,22 @@ class OrderEngine:
                 on_route_today=record.get("route") == self.route,
                 status=str(record.get("status", "active")),
             )
-            for record in self.erp.list_customers()
+            for record in records[page.offset : end]
         ]
+        more = end < len(records)
+        data = ListCustomersData(customers=rows, total=len(records), has_more=more)
+        if more:
+            data = data.model_copy(
+                update={
+                    "next": f"{len(records) - end} more. Call list_customers with offset {end} "
+                    "only if the rep asks for more."
+                }
+            )
         return ToolSuccess[ListCustomersData](
             ok=True,
             code="OK",
-            message=f"{len(rows)} retailers.",
-            data=ListCustomersData(customers=rows),
+            message=f"{len(rows)} of {len(records)} retailers.",
+            data=data,
         )
 
     @_traced
@@ -726,6 +933,97 @@ class OrderEngine:
         ]
         return ToolSuccess[StockCheckData](
             ok=True, code="OK", message="Stock read.", data=StockCheckData(matches=rows)
+        )
+
+    @_traced
+    def credit_exposure(self, proposal: dict[str, object]) -> ToolResult[CreditExposureData]:
+        """Read only: a retailer's credit limit, outstanding and overdue amounts."""
+        try:
+            args = CustomerInput.model_validate(proposal)
+        except ValidationError:
+            return _failure("INVALID_STATE", "Use a customer ID such as C-001.")
+        row = self.erp.get_customer(args.customer_id)
+        if row is None:
+            return _failure("NOT_FOUND", "No customer has that ID.")
+        limit, outstanding = int(row["credit_limit"]), int(row["outstanding"])
+        return ToolSuccess[CreditExposureData](
+            ok=True,
+            code="OK",
+            message="Credit read.",
+            data=CreditExposureData(
+                customer_id=args.customer_id,
+                name=str(row["name"]),
+                status=str(row.get("status", "active")),
+                credit_limit=limit,
+                outstanding=outstanding,
+                available=limit - outstanding,
+                overdue=int(row.get("overdue", 0)),
+            ),
+        )
+
+    @_traced
+    def get_order(self, proposal: dict[str, object]) -> ToolResult[GetOrderData]:
+        """Read only: one order with its lines, status and approval."""
+        try:
+            args = OrderInput.model_validate(proposal)
+        except ValidationError:
+            return _failure("INVALID_STATE", "Use an order ID such as A-1042.")
+        order = self.erp.get_order(args.order_id)
+        if order is None:
+            return _failure("NOT_FOUND", "No order has that ID.")
+        try:
+            customer = self.erp.get_customer(str(order["customer_id"])) or {}
+            approval_id = order.get("approval_id")
+            data = GetOrderData(
+                order_id=args.order_id,
+                customer_id=str(order["customer_id"]),
+                customer_name=str(customer.get("name", order["customer_id"])),
+                status=order["status"],
+                total=int(order["total"]),
+                lines=[
+                    StoredOrderLine.model_validate(
+                        {k: v for k, v in dict(line).items() if k in StoredOrderLine.model_fields}
+                    )
+                    for line in order["lines"]
+                ],
+                placed_at=order["created_at"].isoformat(),
+                approval_id=str(approval_id) if approval_id else None,
+            )
+        except (KeyError, AttributeError, TypeError, ValueError, ValidationError):
+            return _failure("INVALID_STATE", "That order record is incomplete.")
+        return ToolSuccess[GetOrderData](ok=True, code="OK", message="Order read.", data=data)
+
+    @_traced
+    def list_pending_approvals(
+        self, proposal: dict[str, object]
+    ) -> ToolResult[PendingApprovalsData]:
+        """Read only: approvals waiting for the owner, oldest first, at most 20."""
+        if proposal:
+            return _failure("INVALID_STATE", "This tool takes no arguments.")
+        rows = self.erp.list_pending_approvals()
+        shown: list[PendingApprovalRow] = []
+        for row in sorted(rows, key=lambda r: str(r.get("created_at", "")))[:20]:
+            try:
+                order = self.erp.get_order(str(row["order_id"]))
+                customer = self.erp.get_customer(str(row["customer_id"])) or {}
+                shown.append(
+                    PendingApprovalRow(
+                        approval_id=str(row["approval_id"]),
+                        order_id=str(row["order_id"]),
+                        customer_id=str(row["customer_id"]),
+                        customer_name=str(customer.get("name", row["customer_id"])),
+                        reason_code=str(row["reason_code"]),
+                        order_total=int(order["total"]) if order else None,
+                        requested_at=row["created_at"].isoformat(),
+                    )
+                )
+            except (KeyError, AttributeError, TypeError, ValueError, ValidationError):
+                continue  # a malformed record is left out of the list, not reported as zero
+        return ToolSuccess[PendingApprovalsData](
+            ok=True,
+            code="OK",
+            message=f"{len(rows)} approvals waiting.",
+            data=PendingApprovalsData(approvals=shown, total=len(rows)),
         )
 
     @_traced
@@ -1034,6 +1332,8 @@ class OrderEngine:
         if code == "OK":
             # The next order starts on a clean slate. An undo of this order restores it.
             self.committed_slate = (data.order_id, self.slate)
+            self.anomaly_asked = None
+            self.undo_offer = None
             self.slate = Slate()
             self.replaces = None
             if self.slate_draft:
@@ -1049,6 +1349,52 @@ class OrderEngine:
             message=message,
             data=data,
         )
+
+    @_traced
+    def request_undo(self, heard: str) -> ToolResult[UndoOrderData]:
+        """Undo on the rep's own words. A plain "cancel this" undoes the newest order when it is
+        still confirmed. Anything else (both, a name, a question, a newer order that cannot be
+        undone) gets one offer, and only the rep's very next turn, a yes, undoes that order.
+        One rep turn undoes at most one order. A yes with no offer undoes nothing."""
+        if self.firestore is None:
+            return _failure("INTERNAL_ERROR", "Order storage is unavailable.")
+        offer, self.undo_offer = self.undo_offer, None
+        said = heard.strip()
+        if self.undo_spent_turn == self.user_turns:
+            return _failure(
+                "NO_USER_CONFIRMATION",
+                "An order was already undone on this turn.",
+                "Tell the rep it is done. Ask again for any other order.",
+            )
+        found = latest_confirmed(self.firestore, self.session_id)
+        if is_undo_request(said) and found is not None and found[3]:
+            return self._undo_on_turn({"order_id": found[0]})
+        yes = is_affirmative(said)
+        if yes and offer is not None and self.user_turns == offer[1] + 1:
+            return self._undo_on_turn({"order_id": offer[0]})
+        if not said or is_consent(said) and not yes:
+            return _failure(
+                "NO_USER_CONFIRMATION",
+                "The rep has not asked to undo an order.",
+                "Ask which order to undo. Do not say anything is cancelled.",
+            )
+        if found is None:
+            return _failure("NOT_FOUND", "No confirmed order in this session can be undone.")
+        order_id, total, name, _ = found
+        self.undo_offer = (order_id, self.user_turns)
+        return _failure(
+            "NO_USER_CONFIRMATION",
+            "Undo is not confirmed yet.",
+            f"Ask the rep: undo order {order_id} for {name}, Rs {total:,}? Wait for a direct "
+            "yes on their next turn, then call undo_order again. Only one order is undone per "
+            "yes. Do not say it is cancelled until undo_order succeeds.",
+        )
+
+    def _undo_on_turn(self, proposal: dict[str, object]) -> ToolResult[UndoOrderData]:
+        result = self.undo_order(proposal, own_session_only=True)
+        if result.ok:
+            self.undo_spent_turn = self.user_turns
+        return result
 
     @_traced
     def undo_order(
@@ -1077,6 +1423,8 @@ class OrderEngine:
                 "INTERNAL_ERROR": "The reversal could not be verified.",
             }
             return _failure(code, messages[code])
+        self.anomaly_asked = None
+        self.undo_offer = None
         idle = not (self.slate.customer_id or self.slate.customer_options or self.slate.lines)
         if idle and self.committed_slate and self.committed_slate[0] == data.order_id:
             self.slate = self.committed_slate[1]

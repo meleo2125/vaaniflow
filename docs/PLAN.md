@@ -26,6 +26,8 @@ Work packages (WP) are tagged with an owner: **A** voice + agent, **B** engine +
 | WP-5.2 (claim guard) | Completion-claim guard (D-51, D-74) | A | done | `engine/claims.py` plus typed and voice wiring. U-41 and P-9 pass in tests (no live voice run yet). Review fixes: stale voice correction, claim plus question in one sentence, "ko" and "successfully" phrasings. |
 | WP-3.3/4.4/5.1 (web) | `/erp` DistroOS live, owner approvals, `/trace` timeline, `/rep` draft card | C | partly done | D-75. Checked in a browser against the emulator. Not done: ROI meter, slot flags, Cloud Firestore access. |
 | WP-3.2 (mic UI) | `/rep` voice session: capture, playback, barge-in, hold-to-talk | C | built, not tried on a phone | D-76. Synthetic-microphone browser check only; no real microphone, no deployed run. |
+| MCP tool server (D-83..D-86) | Pack tools over MCP; `ORDER_TOOL=mcp` gateways; voice undo offer | A/B | done on a phone (typed replay 13/13, phone test with order, retailer list, stock, two undos) | Branch `wp-mcp-tool-server`. In-process MCP only; the HTTP `/mcp` read endpoint for the Ops agent is not built. Not deployed. |
+| WP-5.4 (S6) | Read-only ADK Ops agent | A | done locally and on Cloud Run (rev 00010) | D-88. `scripts/ops_check.py` on `gemini-2.5-flash` with emulator data: summary matched records, approve/cancel attempt changed nothing (10 checks passed, pending-approval naming not measured). Cloud Run run 2 Dec 2026 on `gemini-3.5-flash` (Vertex): same 10 checks passed, pending-approval naming still not measured. |
 
 (Add one row per WP as you finish it, with the PR or commit.)
 

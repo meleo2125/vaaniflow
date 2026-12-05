@@ -1,11 +1,11 @@
 """Dispatch the enabled Live tools through the order engine."""
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 
 from google.genai import types
 
-from app.agent.evidence import is_undo_request, typed_quantities
+from app.agent.evidence import typed_quantities
 from app.agent.live import order_tool
 from app.engine.confidence import SpeechEvidence
 from app.engine.drafts import OrderEngine
@@ -43,13 +43,17 @@ def dispatch(
         if isinstance(query, str):
             lookup = engine.find_customer if name == "find_customer" else engine.find_sku
             return lookup(query).model_dump(mode="json")
-    elif name == "list_customers" and not args:
-        return engine.list_customers().model_dump(mode="json")
+    elif name == "list_customers":
+        return engine.list_customers(dict(args)).model_dump(mode="json")
     elif name in ("stock_check", "recent_orders") and args.keys() == {"query"}:
         query = args["query"]
         if isinstance(query, str):
             read = engine.stock_check if name == "stock_check" else engine.recent_orders
             return read(query).model_dump(mode="json")
+    elif name in ("get_order", "credit_exposure", "list_pending_approvals"):
+        return getattr(engine, name)(dict(args)).model_dump(mode="json")
+    elif name == "draft_order":
+        return engine.draft_order(args, evidence=evidence).model_dump(mode="json")
     elif name == "update_order":
         return engine.update_order(args, evidence=evidence).model_dump(mode="json")
     elif name == "request_approval":
@@ -65,15 +69,8 @@ def dispatch(
     elif name == "confirm_order":
         return engine.confirm_order(args).model_dump(mode="json")
     elif name == "undo_order":
-        if is_undo_request(evidence.transcript or ""):
-            # A standalone undo applies to the current session's order.
-            return engine.undo_order({}).model_dump(mode="json")
-        return ToolFailure(
-            ok=False,
-            code="NO_USER_CONFIRMATION",
-            message="Use a direct undo command for the last order in this session.",
-            data=OpenToolData(),
-        ).model_dump(mode="json")
+        # Only the rep's own words undo an order: a plain command, or a yes to the engine's offer.
+        return engine.request_undo(evidence.transcript or engine.last_heard).model_dump(mode="json")
     return ToolFailure(
         ok=False,
         code="INVALID_STATE",
@@ -84,7 +81,16 @@ def dispatch(
 
 # Pure catalog reads: they change no engine state, so a batch of them may run at once.
 READ_ONLY_TOOLS = frozenset(
-    {"find_customer", "find_sku", "list_customers", "stock_check", "recent_orders"}
+    {
+        "find_customer",
+        "find_sku",
+        "list_customers",
+        "stock_check",
+        "recent_orders",
+        "get_order",
+        "credit_exposure",
+        "list_pending_approvals",
+    }
 )
 
 
@@ -94,18 +100,23 @@ async def dispatch_batch(
     evidence: SpeechEvidence,
     *,
     dispatcher: Callable[..., dict[str, object]] = dispatch,
+    caller: Callable[[types.FunctionCall], Awaitable[dict[str, object]]] | None = None,
 ) -> list[dict[str, object]]:
-    """Run one tool-call batch. Consecutive lookups run concurrently; everything else in order."""
+    """Run one tool-call batch. Consecutive lookups run concurrently; everything else in order.
+
+    `caller` runs a call somewhere else (the MCP server); without it `dispatcher` runs it here."""
+
+    async def run(call: types.FunctionCall) -> dict[str, object]:
+        if caller is not None:
+            return await caller(call)
+        return await asyncio.to_thread(dispatcher, engine, call, evidence)
+
     results: list[dict[str, object]] = []
     lookups: list[types.FunctionCall] = []
 
     async def flush() -> None:
         if lookups:
-            results.extend(
-                await asyncio.gather(
-                    *(asyncio.to_thread(dispatcher, engine, call, evidence) for call in lookups)
-                )
-            )
+            results.extend(await asyncio.gather(*(run(call) for call in lookups)))
             lookups.clear()
 
     for call in calls:
@@ -113,6 +124,6 @@ async def dispatch_batch(
             lookups.append(call)
             continue
         await flush()
-        results.append(await asyncio.to_thread(dispatcher, engine, call, evidence))
+        results.append(await run(call))
     await flush()
     return results

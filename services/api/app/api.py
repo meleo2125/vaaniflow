@@ -1,30 +1,34 @@
 """REST endpoints from contracts/ws_protocol.md: owner approval in the ERP and demo reset."""
 
 import asyncio
+import logging
 import os
 from hmac import compare_digest
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from google.genai import errors as genai_errors
+from pydantic import BaseModel, Field
 
 from app.engine import approvals
 from app.engine.seed import commit_seed
+from app.tokens import env_token
 
+logger = logging.getLogger(__name__)
 OWNER = "O-01"
 router = APIRouter(prefix="/api")
 
 
 def require_token(x_demo_token: str = Header(default="")) -> None:
-    expected = os.getenv("DEMO_TOKEN")
+    expected = env_token("DEMO_TOKEN")
     if not expected or not compare_digest(expected.encode(), x_demo_token.encode()):
         raise HTTPException(status_code=401)
 
 
 def require_owner(x_owner_token: str = Header(default="")) -> None:
     """The owner's own credential. The rep's DEMO_TOKEN must not approve the rep's own order."""
-    expected = os.getenv("OWNER_TOKEN")
+    expected = env_token("OWNER_TOKEN")
     if not expected or not compare_digest(expected.encode(), x_owner_token.encode()):
         raise HTTPException(status_code=401)
 
@@ -73,3 +77,31 @@ async def reset() -> dict[str, dict[str, int]]:
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"seeded": counts}
+
+
+class OpsQuestion(BaseModel):
+    question: str = Field(min_length=1, max_length=500)
+
+
+@router.post("/ops/ask", dependencies=[Depends(require_owner)])
+async def ops_ask(body: OpsQuestion) -> dict[str, object]:
+    """The read-only Ops agent (S6). It reads through /mcp/ops and can change nothing."""
+    from app.ops.agent import OpsNotConfigured, OpsUnavailable, ask_ops
+
+    try:
+        answer = await asyncio.wait_for(ask_ops(body.question), timeout=90)
+    except OpsNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except OpsUnavailable as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="The Ops agent timed out") from exc
+    except genai_errors.APIError as exc:
+        logger.warning("The Ops agent's model call failed with HTTP %s", exc.code)
+        raise HTTPException(
+            status_code=502, detail=f"The model service failed (HTTP {exc.code}). Try again."
+        ) from exc
+    except Exception as exc:
+        logger.exception("The Ops agent failed")
+        raise HTTPException(status_code=502, detail="The Ops agent failed") from exc
+    return {"answer": answer.text, "tools": answer.tools}

@@ -27,12 +27,16 @@ SLATE_TOOLS = frozenset({"update_order", "request_approval", "confirm_order", "u
 
 
 def order_tool() -> str:
-    """`slate` (default) sends small patches; `legacy` restores find/upsert/validate/readback."""
-    return "legacy" if os.getenv("ORDER_TOOL") == "legacy" else "slate"
+    """`slate` (default) sends small patches; `legacy` restores find/upsert/validate/readback;
+    `mcp` gives the model the pack's MCP tools and calls them through the MCP server."""
+    tool = os.getenv("ORDER_TOOL")
+    return tool if tool in ("legacy", "mcp") else "slate"
 
 
 def model_tools(pack: ActionPack) -> frozenset[str]:
     """The order tools plus the read-only tools the pack lists."""
+    if order_tool() == "mcp":
+        return frozenset(pack.access)
     base = LEGACY_TOOLS if order_tool() == "legacy" else SLATE_TOOLS
     return base | frozenset(pack.read_tools)
 

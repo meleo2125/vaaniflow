@@ -7,6 +7,8 @@ from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from pydantic import Field
+
 from app.connectors.firestore import ErpConnector, Record
 from app.engine.catalog import Customer, Sku
 from app.engine.confidence import (
@@ -27,6 +29,8 @@ if TYPE_CHECKING:
 
 class OrderValidationData(ValidateDraftData):
     low_confidence_slots: list[ConfidenceSlot]
+    # Advisory mode only: slots the transcript did not back. They never block (draft_order).
+    unheard: list[ConfidenceSlot] = Field(default_factory=list, exclude_if=lambda v: not v)
 
     @property
     def tier(self) -> Tier:
@@ -135,6 +139,8 @@ def evaluate_draft(
     now: datetime,
     route: int | None,
     evidence: SpeechEvidence | None,
+    *,
+    advisory: bool = False,
 ) -> tuple[Draft, OrderValidationData] | None:
     # These reads are independent. Ranking and issuing rule results stay ordered.
     with ThreadPoolExecutor() as executor:
@@ -183,8 +189,29 @@ def evaluate_draft(
         if slot.confidence < pack.confidence.reask_below
         or (slot.slot == "qty" and slot.sku_id in pending_reasks)
     ]
+    unheard: list[ConfidenceSlot] = []
+    if advisory:
+        # Ids came from the ERP, so a transcript that disagrees is a note, not a veto. Only a
+        # quantity far from this retailer's usual is still asked about (P-ANOM).
+        unheard = [
+            slot
+            for slot in reask
+            if not (slot.slot == "qty" and slot.sku_id in pending_reasks)
+            and not (
+                slot.slot == "qty"
+                and slot.sku_id is not None
+                and draft.qty_evidence[slot.sku_id].quantity_for(slot.sku_id) is None
+            )
+        ]
+        reask = [slot for slot in reask if slot.slot == "qty" and slot.sku_id in pending_reasks]
     if tier == "T3":
         hint = "Explain the blocking issues before making any further changes."
+    elif reask and advisory:
+        names = ", ".join(master[slot.sku_id].name for slot in reask if slot.sku_id)
+        hint = (
+            f"Ask the rep to confirm the quantity of {names}: it is far from this retailer's "
+            "usual. When the rep repeats it, call draft_order again with the same order."
+        )
     elif reask:
         hint = "Re-ask only the listed slots before proceeding."
     elif tier == "T2" and all(issue.code == "DUPLICATE_SUSPECTED" for issue in issues):
@@ -194,6 +221,8 @@ def evaluate_draft(
         )
     elif tier == "T2":
         hint = "Explain the issues and ask the rep whether to seek owner approval."
+        if advisory:
+            hint += " If they agree, call request_approval."
     else:
         hint = "Call readback before asking for confirmation."
     data = OrderValidationData(
@@ -202,6 +231,7 @@ def evaluate_draft(
         credit=credit,
         issues=issues,
         low_confidence_slots=reask,
+        unheard=unheard,
         requires_approval=tier == "T2",
         blocked=tier == "T3",
         next=hint,

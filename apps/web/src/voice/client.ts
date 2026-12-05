@@ -1,10 +1,12 @@
 import { SpeechDetector, decodePcm16, nextFloor, noiseLevels } from './audio'
 
+export type VoiceStatus = 'connecting' | 'hearing' | 'thinking' | 'speaking' | 'muted' | 'waiting'
+
 export type VoiceOptions = {
   /** Hold a button to talk: the microphone sends silence otherwise (noisy rooms). */
   pushToTalk: boolean
-  /** A short line for the screen, like "Microphone on". */
-  onStatus: (label: string) => void
+  /** What the microphone is doing now. The screen turns it into words in the rep's language. */
+  onStatus: (status: VoiceStatus) => void
 }
 
 type ServerEvent = { type: string; value?: string }
@@ -173,12 +175,12 @@ export class VoiceClient {
 
   private showStatus(): void {
     const talking = this.pressed || this.detector.speaking
-    const byServer: Record<string, string> = { thinking: 'Processing your turn', speaking: 'VaaniFlow is speaking' }
+    const byServer: Record<string, VoiceStatus> = { thinking: 'thinking', speaking: 'speaking' }
     this.options.onStatus(
-      !this.ready ? 'Connecting'
-        : talking ? 'Hearing you'
+      !this.ready ? 'connecting'
+        : talking ? 'hearing'
         : byServer[this.serverState]
-          ?? (this.options.pushToTalk ? 'Microphone muted · hold to talk' : 'Microphone on · waiting for speech'),
+          ?? (this.options.pushToTalk ? 'muted' : 'waiting'),
     )
   }
 

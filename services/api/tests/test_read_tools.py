@@ -27,14 +27,48 @@ def make() -> tuple[OrderEngine, FixtureErp]:
 
 def test_list_customers_names_every_retailer_without_money_figures() -> None:
     engine, erp = make()
-    result = engine.list_customers()
-    assert result.ok and result.code == "OK"
     names = {row["name"] for row in erp.list_customers()}
-    assert {c.name for c in result.data.customers} == names
-    assert len(result.data.customers) == len(names)
+    rows = []
+    for offset in range(0, len(names), 5):
+        result = engine.list_customers({"offset": offset})
+        assert result.ok and result.code == "OK"
+        rows += result.data.customers
+    assert {c.name for c in rows} == names and len(rows) == len(names)
+    result = engine.list_customers()
     sharma = next(c for c in result.data.customers if c.customer_id == "C-001")
     assert sharma.on_route_today is True and sharma.status == "active"
     assert not hasattr(sharma, "outstanding") and not hasattr(sharma, "credit_limit")
+
+
+def test_list_customers_returns_one_short_page_with_the_total() -> None:
+    engine, erp = make()
+    total = len(erp.list_customers())
+    first = engine.list_customers()
+    assert first.ok and len(first.data.customers) == 5 < total
+    assert first.data.total == total and first.data.has_more is True
+    assert first.data.next and "offset" in first.data.next
+    # Retailers on today's route come first, then by name.
+    keys = [(not c.on_route_today, c.name) for c in first.data.customers]
+    assert keys == sorted(keys)
+    second = engine.list_customers({"limit": 5, "offset": 5})
+    assert second.data.has_more is False and second.data.next is None
+    assert not {c.customer_id for c in first.data.customers} & {
+        c.customer_id for c in second.data.customers
+    }
+
+
+def test_list_customers_honours_a_smaller_limit_and_an_offset_past_the_end() -> None:
+    engine, _ = make()
+    assert len(engine.list_customers({"limit": 2}).data.customers) == 2
+    past = engine.list_customers({"offset": 500})
+    assert past.ok and past.data.customers == [] and past.data.has_more is False
+
+
+def test_list_customers_refuses_an_unbounded_or_malformed_request() -> None:
+    engine, _ = make()
+    for bad in ({"limit": 11}, {"limit": 0}, {"offset": -1}, {"limit": "all"}, {"sneaky": 1}):
+        result = engine.list_customers(bad)
+        assert not result.ok and result.code == "INVALID_STATE", bad
 
 
 def test_stock_check_reports_available_units() -> None:
@@ -93,6 +127,8 @@ def test_dispatch_routes_the_read_tools_and_rejects_stray_arguments() -> None:
         return dispatch(engine, types.FunctionCall(name=name, args=args), evidence)
 
     assert call("list_customers")["ok"] is True
+    assert len(call("list_customers", limit=2)["data"]["customers"]) == 2
+    assert call("list_customers", limit=500)["ok"] is False
     assert call("stock_check", query="atta")["ok"] is True
     assert call("recent_orders", query="Sharma ji")["ok"] is True
     assert call("list_customers", sneaky="x")["ok"] is False

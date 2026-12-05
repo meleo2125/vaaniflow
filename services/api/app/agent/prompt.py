@@ -9,9 +9,10 @@ from app.packs import ActionPack
 
 PROMPT_PATH = Path(__file__).resolve().parents[4] / "docs" / "AGENT_PROMPT.md"
 _SLATE_HEADING = "## Slate variant"
+_MCP_HEADING = "## MCP variant"
 
 
-def catalog_block(customers: list[Record], skus: list[Record]) -> str:
+def catalog_block(customers: list[Record], skus: list[Record], *, mcp: bool = False) -> str:
     """List the IDs the model may propose, each with the names reps use for it."""
 
     def row(record: Record, id_field: str) -> str:
@@ -19,8 +20,13 @@ def catalog_block(customers: list[Record], skus: list[Record]) -> str:
         unit = f" [{record['unit']}]" if "unit" in record else ""
         return f"- {record[id_field]}: {record['name']}{unit} ({aliases})"
 
+    header = (
+        "CATALOG (ids you may use in draft_order; the names reps use are in brackets)"
+        if mcp
+        else "CATALOG (send an id only together with heard, the words the rep said)"
+    )
     return (
-        "CATALOG (send an id only together with heard, the words the rep said)\n"
+        f"{header}\n"
         "Retailers on today's route:\n"
         + "\n".join(row(record, "customer_id") for record in customers)
         + "\nProducts:\n"
@@ -28,15 +34,15 @@ def catalog_block(customers: list[Record], skus: list[Record]) -> str:
     )
 
 
-def _slate_rules() -> str:
-    text = PROMPT_PATH.read_text(encoding="utf-8").split(_SLATE_HEADING, 1)[1]
+def _rules(heading: str) -> str:
+    text = PROMPT_PATH.read_text(encoding="utf-8").split(heading, 1)[1]
     return text.split("```", 2)[1].strip()
 
 
-def _with_slate_rules(template: str) -> str:
+def _with_rules(template: str, rules: str) -> str:
     start = template.index("HOW YOU WORK")
     end = template.index("SYSTEM EVENTS")
-    return template[:start] + _slate_rules() + "\n\n" + template[end:]
+    return template[:start] + rules + "\n\n" + template[end:]
 
 
 def build_prompt(
@@ -46,10 +52,11 @@ def build_prompt(
     *,
     voice: bool = False,
     catalog: str | None = None,
+    mcp: bool = False,
 ) -> str:
     template = PROMPT_PATH.read_text(encoding="utf-8").split("```", 2)[1].strip()
     if catalog is not None:
-        template = _with_slate_rules(template)
+        template = _with_rules(template, _rules(_MCP_HEADING if mcp else _SLATE_HEADING))
     prompt = template.format(
         **pack.prompt_fragments,
         rep_name="Ravi Kumar",
