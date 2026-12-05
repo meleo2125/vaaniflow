@@ -35,9 +35,6 @@ lexicon:
     honorifics: [ji, sahab, bhai, anna, ayya, seth, sheth]
     # Words that join an area to a name ("SV Road wale Sharma ji"); dropped once an area is found.
     area_words: [wale, wala, wali, vale, vala, ke, ki, ka, mein, me, pe, par, area, side, "वाले", "वाला", "वाली", "के", "की", "में", "पर"]
-  skus:
-    # "normal aata": the product whose own alias is just "aata" (the plain one), not a size.
-    plain: [normal, regular, usual, plain, standard, simple, default, sadha, saada, "नॉर्मल", "रेगुलर", "सादा", "साधा"]
   units:
     bag:    [bag, bori, bora, thaila, "बैग", "बोरी", "பை"]
     case:   [case, peti, carton, box, dabba, "पेटी", "केस"]
