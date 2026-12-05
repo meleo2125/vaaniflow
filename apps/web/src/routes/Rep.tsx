@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, PointerEvent } from 'react'
 import { Link } from 'react-router-dom'
 import DraftCard, { STAMPS } from '../components/DraftCard'
+import JourneyStrip from '../components/JourneyStrip'
 import type { Approval, PlacedOrder } from '../components/DraftCard'
 import { parseDraft } from '../draft'
 import { LanguageSelect, useI18n } from '../i18n'
 import type { Key } from '../i18n/strings'
 import { connectTarget } from '../session'
+import { useDemoApproval, useJourney } from '../useSession'
 import type { Draft } from '../draft'
 import { VoiceClient } from '../voice/client'
 import type { VoiceStatus } from '../voice/client'
@@ -38,6 +40,8 @@ export default function Rep() {
   const [entries, setEntries] = useState<Entry[]>([])
   const [error, setError] = useState<Problem | null>(null)
   const [sessionId, setSessionId] = useState('')
+  const progress = useJourney(sessionId)
+  const demoApproval = useDemoApproval()
   const [view, setView] = useState<Draft | null>(null)
   const [approval, setApproval] = useState<Approval | null>(null)
   const [claim, setClaim] = useState('')
@@ -207,7 +211,16 @@ export default function Rep() {
           <div className="welcome" data-after-order={view !== null}>
             <img src="/logo-mark.svg" alt="" width="72" height="72" />
             <h1>{t('welcome.title')}</h1>
+            <p>{t('welcome.what')}</p>
             <p>{t('welcome.body')}</p>
+            <div className="front-door">
+              <strong>{t('welcome.try')}</strong>
+              <ul>
+                <li>“{t('welcome.ex1')}”</li>
+                <li>“{t('welcome.ex2')}”</li>
+                <li>“{t('welcome.ex3')}”</li>
+              </ul>
+            </div>
             <button type="button" className="btn primary hero" onClick={() => void connect('voice')}>
               <MicIcon /> {t('welcome.start')}
             </button>
@@ -218,11 +231,15 @@ export default function Rep() {
             </label>
             <p className="hint">{t('welcome.headset')}</p>
             <LanguageSelect />
+            <p className="lang-note">{t('welcome.langNote')}</p>
             {problem && <p className="feedback" role="alert">{problem}</p>}
           </div>
         )}
         {view && (
           <DraftCard draft={view} approval={approval} order={order} claim={claim} onDismissClaim={() => setClaim('')} />
+        )}
+        {view && approval?.status === 'pending' && demoApproval && (
+          <p className="hint">{t('approval.hint')} <Link to="/erp" target="_blank" rel="noreferrer">{t('approval.hintLink')}</Link>.</p>
         )}
         {!view && claim && (
           <p className="claim-flag" role="alert">
@@ -246,6 +263,7 @@ export default function Rep() {
               <Link to={`/trace?session=${sessionId}`} target="_blank" rel="noreferrer">{t('side.trace')}</Link>
             </div>
           </div>
+          <JourneyStrip stages={progress.stages} title={t('journey.title')} compact />
           <ol className="chat" ref={chat} aria-label={t('side.messages')} aria-live="polite">
             {entries.length === 0 && <li className="chat-empty">{t('side.nothing')}</li>}
             {entries.map((entry, index) => (

@@ -1,76 +1,71 @@
-import { collection, limit, orderBy, query, where } from 'firebase/firestore'
+import { collection, query } from 'firebase/firestore'
 import { useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import { clock } from '../format'
+import { Link, useSearchParams } from 'react-router-dom'
+import JourneyStrip from '../components/JourneyStrip'
+import { clock, money } from '../format'
+import { journey } from '../journey'
+import { parseCustomer } from '../records'
 import { measureOrder, timeSaved } from '../roi'
+import { orderStatusLabel } from '../orders'
+import type { OrderPick } from '../sessions'
+import { pickSession } from '../sessions'
 import { buildStory } from '../story'
 import type { Facts, Step, StepKind } from '../story'
-import { describeEvent, parseTraceEvent, relativeMs } from '../trace'
+import { describeEvent, relativeMs } from '../trace'
 import type { TraceEvent } from '../trace'
 import { useQuery } from '../useQuery'
-
-const newest = (id: string, data: Record<string, unknown>) =>
-  typeof data.session_id === 'string' ? { id, sessionId: data.session_id } : null
+import { useLatestSession, usePicks, useSessionEvents } from '../useSession'
 
 const duration = (seconds: number) => (seconds >= 60 ? `${Math.floor(seconds / 60)} min ${seconds % 60} s` : `${seconds} s`)
 const offset = (ms: number) => `+${(ms / 1000).toFixed(1)} s`
 
-/** What this session measurably did. The manual time is the viewer's own assumption, not a measurement. */
-function RoiMeter({ events }: { events: TraceEvent[] }) {
-  const [manual, setManual] = useState(180)
-  const measured = measureOrder(events)
-  const saved = measured ? timeSaved(manual, measured.seconds) : null
+/** Which order to replay. Real orders only, newest first, named the way a rep would say them. */
+function OrderPicker({ picks, current, names }: { picks: OrderPick[]; current: string; names: Map<string, string> }) {
+  if (picks.length === 0) return null
   return (
-    <section className="roi" aria-labelledby="roi-title">
-      <h2 id="roi-title">Time per order</h2>
+    <nav className="picker" aria-label="Pick an order to replay">
+      {picks.map((pick) => (
+        <Link key={pick.orderId} to={`/trace?session=${pick.sessionId}`} aria-current={pick.sessionId === current ? 'true' : undefined}>
+          <strong>{pick.orderId} · {names.get(pick.customerId) ?? pick.customerId}</strong>
+          <span>{money.format(pick.total)} · {orderStatusLabel(pick.status)}</span>
+        </Link>
+      ))}
+    </nav>
+  )
+}
+
+function Roles() {
+  return (
+    <section className="roles" aria-labelledby="roles-title">
+      <h2 id="roles-title">Who does what</h2>
       <dl>
-        <div>
-          <dt>Spoken to booked</dt>
-          <dd>{measured ? duration(measured.seconds) : 'Not yet'}</dd>
-          <small>{measured ? `${measured.orderId}, from the rep’s first line to the engine booking it.` : 'Measured once an order is booked in this session.'}</small>
-        </div>
-        <div>
-          <dt><label htmlFor="manual-seconds">Typed into an ERP by hand (seconds)</label></dt>
-          <dd><input id="manual-seconds" type="number" inputMode="numeric" min={0} step={10} value={Number.isNaN(manual) ? '' : manual}
-            onChange={(event) => setManual(event.target.valueAsNumber)} /></dd>
-          <small>Your assumption, not measured. Change it to match your own team.</small>
-        </div>
-        <div className="saved">
-          <dt>Time saved on this order</dt>
-          <dd>{saved === null ? '—' : duration(saved)}</dd>
-          <small>Assumed manual time minus the measured time.</small>
-        </div>
+        <div><dt>VaaniFlow (the AI)</dt><dd>Hears the rep and proposes the order. It never writes to the records.</dd></div>
+        <div><dt>The engine (our rules)</dt><dd>Checks stock, price and credit, and is the only thing that books.</dd></div>
+        <div><dt>The owner (a person)</dt><dd>Decides anything outside the rules, on WhatsApp or in the back office.</dd></div>
       </dl>
     </section>
   )
 }
 
-function Glance({ facts, events }: { facts: Facts; events: TraceEvent[] }) {
-  const token = events.find((e) => e.name === 'model_first_token')
-  const span = events.length > 1 ? relativeMs(events[events.length - 1], events[0]) : 0
-  const figures: [number, string][] = [
-    [facts.proposed, 'actions the AI proposed'],
-    [facts.checks, 'rule checks by the engine'],
-    [facts.approvals, 'owner approvals'],
-    [facts.blocked, 'untrue claims stopped'],
-  ]
+/** What this session measurably did. The manual time is the viewer's own assumption, not a measurement. */
+function TimeCompare({ events }: { events: TraceEvent[] }) {
+  const [manual, setManual] = useState(180)
+  const measured = measureOrder(events)
+  if (!measured) return null
+  const saved = timeSaved(manual, measured.seconds)
   return (
-    <section className="glance" aria-labelledby="glance-title">
-      <h2 id="glance-title">How it went</h2>
-      <p className="outcome">{facts.outcome ?? 'No order has been booked in this session yet.'}</p>
-      <dl>
-        {figures.map(([value, label]) => (
-          <div key={label} data-on={value > 0 && label.startsWith('untrue')}>
-            <dd className="num">{value}</dd>
-            <dt>{label}</dt>
-          </div>
-        ))}
-      </dl>
-      <small>
-        {token ? `Reply started ${(token.latencyMs / 1000).toFixed(1)} s after the rep stopped talking. ` : ''}
-        {(span / 1000).toFixed(0)} s from first event to last.
-      </small>
+    <section className="timecmp" aria-labelledby="time-title">
+      <h2 id="time-title">Time</h2>
+      <p className="timecmp-big">{duration(measured.seconds)}</p>
+      <p>from the rep’s first word to {measured.orderId} booked.
+        {saved !== null && <> Typing it into an ERP by hand takes about {duration(manual)}, so this saved {duration(saved)}.</>}</p>
+      <details>
+        <summary>Change the by-hand time</summary>
+        <label htmlFor="manual-seconds">Seconds to type one order by hand (your assumption, not measured)</label>
+        <input id="manual-seconds" type="number" inputMode="numeric" min={0} step={10} value={Number.isNaN(manual) ? '' : manual}
+          onChange={(event) => setManual(event.target.valueAsNumber)} />
+      </details>
     </section>
   )
 }
@@ -111,6 +106,22 @@ function StoryFeed({ steps }: { steps: Step[] }) {
   )
 }
 
+function Counts({ facts, events }: { facts: Facts; events: TraceEvent[] }) {
+  const token = events.find((e) => e.name === 'model_first_token')
+  const span = events.length > 1 ? relativeMs(events[events.length - 1], events[0]) : 0
+  return (
+    <ul className="trace-chips" aria-label="Session counts">
+      <li>{events.length} events</li>
+      <li>{facts.proposed} actions proposed by the AI</li>
+      <li>{facts.checks} rule checks</li>
+      <li data-on={facts.approvals > 0}>{facts.approvals} owner approval{facts.approvals === 1 ? '' : 's'}</li>
+      <li data-on={facts.blocked > 0} data-bad="true">{facts.blocked} untrue claim{facts.blocked === 1 ? '' : 's'} stopped</li>
+      {token && <li>First token {token.latencyMs} ms after speech end</li>}
+      <li>{(span / 1000).toFixed(1)} s span</li>
+    </ul>
+  )
+}
+
 function TechnicalLog({ events }: { events: TraceEvent[] }) {
   const slowest = Math.max(1, ...events.map((event) => event.latencyMs))
   return (
@@ -145,19 +156,16 @@ export default function Trace() {
   const [params] = useSearchParams()
   const [view, setView] = useState<'story' | 'log'>(params.get('view') === 'log' ? 'log' : 'story')
   const chosen = params.get('session') ?? ''
-  const latest = useQuery(
-    chosen ? 'skip' : 'latest',
-    (db) => query(collection(db, 'trace_events'), orderBy('ts', 'desc'), limit(1)),
-    newest,
-  )
-  const sessionId = chosen || (latest.status === 'ready' ? (latest.rows[0]?.sessionId ?? '') : '')
-  const timeline = useQuery(
-    `session:${sessionId}`,
-    (db) => query(collection(db, 'trace_events'), where('session_id', '==', sessionId || '-'), orderBy('ts', 'asc')),
-    parseTraceEvent,
-  )
-  const events = timeline.status === 'ready' && sessionId ? timeline.rows : []
+  const { ready, picks } = usePicks()
+  const latest = useLatestSession()
+  const customers = useQuery('customers', (db) => query(collection(db, 'customers')), parseCustomer)
+  const names = new Map(customers.status === 'ready' ? customers.rows.map((c) => [c.id, c.name]) : [])
+
+  const sessionId = chosen || (ready ? pickSession('', picks, latest) : '')
+  const timeline = useSessionEvents(sessionId)
+  const { events } = timeline
   const { steps, facts } = buildStory(events)
+  const spoke = events.some((event) => event.name === 'transcript_final')
 
   return (
     <section className="trace" aria-labelledby="trace-title">
@@ -165,46 +173,59 @@ export default function Trace() {
         <div>
           <h1 id="trace-title">What happened</h1>
           <p className="subtitle">
-            VaaniFlow hears the rep and proposes. The engine checks and books. The owner decides anything out of policy.
-            Every step is recorded here.
+            A rep says an order out loud. Here is everything that happened to it, step by step, until it was booked and
+            everyone was told.
           </p>
         </div>
         <div className="rep-actions">
-          {sessionId && <code className="session-id" title="Session">{sessionId.slice(0, 8)}</code>}
           {timeline.status === 'ready' && sessionId && (
             <span className="connection" data-live={!timeline.fromCache}>{timeline.fromCache ? 'Offline' : 'Live'}</span>
           )}
         </div>
       </div>
-      {!chosen && latest.status === 'loading' && <p className="panel notice" role="status">Connecting to Firestore…</p>}
-      {(latest.status === 'error' || timeline.status === 'error') && (
-        <p className="panel notice" role="alert">Couldn’t load trace events from Firestore.</p>
+
+      <OrderPicker picks={picks} current={sessionId} names={names} />
+
+      {timeline.status === 'error' && <p className="panel notice" role="alert">Couldn’t load the trace from Firestore.</p>}
+      {(!ready || (sessionId && timeline.status === 'loading')) && <p className="panel notice" role="status">Connecting to Firestore…</p>}
+
+      {ready && timeline.status === 'ready' && !spoke && (
+        <div className="empty-state">
+          <h2>{sessionId ? 'Nothing to replay in this session yet' : 'No orders yet'}</h2>
+          <p>Say an order on the Rep screen and every step shows up here within a second.</p>
+          <div className="empty-actions">
+            <Link className="btn primary" to="/rep">Open the Rep app</Link>
+            {picks.length > 0 && <Link className="btn" to={`/trace?session=${picks[0].sessionId}`}>See the last order</Link>}
+          </div>
+        </div>
       )}
-      {!sessionId && latest.status === 'ready' && <p className="panel notice">No sessions yet. Start one on Rep.</p>}
-      {sessionId && timeline.status === 'ready' && events.length === 0 && (
-        <p className="panel notice">No events for this session yet.</p>
-      )}
-      {events.length > 0 && (
+
+      {spoke && (
         <>
+          <section className="outcome-card" aria-labelledby="hero-title">
+            <h2 id="hero-title">{facts.outcome ?? 'This order is still in progress.'}</h2>
+            <JourneyStrip stages={journey(events)} />
+          </section>
           <div className="seg" role="group" aria-label="View">
             <button type="button" aria-pressed={view === 'story'} onClick={() => setView('story')}>Story</button>
             <button type="button" aria-pressed={view === 'log'} onClick={() => setView('log')}>Technical log</button>
           </div>
           <div className="trace-grid">
             <div className="trace-side">
-              <Glance facts={facts} events={events} />
-              <RoiMeter events={events} />
+              <Roles />
+              <TimeCompare events={events} />
             </div>
             <div>
               {view === 'story' ? (
                 <>
                   <StoryFeed steps={steps} />
-                  <p className="story-note">
-                    The AI’s tool calls and the engine’s internal results are left out here. They are all in the Technical log.
-                  </p>
+                  <p className="story-note">The AI’s tool calls and the engine’s internal results are left out here. They are all in the Technical log.</p>
                 </>
               ) : (
-                <TechnicalLog events={events} />
+                <>
+                  <Counts facts={facts} events={events} />
+                  <TechnicalLog events={events} />
+                </>
               )}
             </div>
           </div>

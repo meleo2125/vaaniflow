@@ -34,6 +34,17 @@ def require_owner(x_owner_token: str = Header(default="")) -> None:
         raise HTTPException(status_code=401)
 
 
+def demo_approval() -> bool:
+    """Demo deployments let a visitor approve on the DistroOS screen without the owner token.
+    Off unless DEMO_OWNER_APPROVAL is exactly "true". Only the approval endpoint honours it."""
+    return os.getenv("DEMO_OWNER_APPROVAL") == "true"
+
+
+def require_owner_or_demo(x_owner_token: str = Header(default="")) -> None:
+    if not demo_approval():
+        require_owner(x_owner_token)
+
+
 class Resolution(BaseModel):
     decision: Literal["approve", "reject"]
     by: str
@@ -52,10 +63,12 @@ async def web_config() -> dict[str, str]:
         config["emulatorHost"] = emulator
     elif key := os.getenv("FIREBASE_WEB_API_KEY"):
         config["apiKey"] = key
+    if demo_approval():
+        config["demoApproval"] = "true"
     return config
 
 
-@router.post("/approvals/{approval_id}/resolve", dependencies=[Depends(require_owner)])
+@router.post("/approvals/{approval_id}/resolve", dependencies=[Depends(require_owner_or_demo)])
 async def resolve(approval_id: str, body: Resolution) -> JSONResponse:
     if body.by != OWNER:
         raise HTTPException(status_code=403, detail="Only the owner resolves approvals")

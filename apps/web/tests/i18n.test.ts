@@ -47,7 +47,7 @@ test('scripts match the language: Hindi in Devanagari, Tamil in Tamil, the Latin
 })
 
 test('translate fills placeholders and falls back to English for an unknown language or key', () => {
-  assert.equal(translate('en', 'v.meta', { n: 3 }), 'Order voucher · draft v3')
+  assert.equal(translate('en', 'v.meta', { n: 3 }), 'Order · draft v3')
   assert.match(translate('hi', 'v.meta', { n: 3 }), /v3/)
   assert.equal(translate('xx', 'welcome.start'), STRINGS.en['welcome.start'])
   assert.equal(translate('en', 'no.such.key'), 'no.such.key')

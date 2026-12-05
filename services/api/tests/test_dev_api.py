@@ -199,3 +199,30 @@ def test_remote_reset_still_refuses_a_non_loopback_emulator(
     monkeypatch.setenv("FIRESTORE_EMULATOR_HOST", "10.0.0.5:8081")
     with pytest.raises(ValueError, match="loopback Firestore emulator"):
         seed.commit_seed("p", reset=True, allow_remote=True)
+
+
+def test_demo_approval_is_off_unless_it_is_exactly_true(
+    api: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for value in ("", "1", "yes", "false", "TRUE-ish"):
+        monkeypatch.setenv("DEMO_OWNER_APPROVAL", value)
+        done = api.post("/api/approvals/AP-9999/resolve", json=APPROVE)
+        assert done.status_code == 401, value
+        assert "demoApproval" not in api.get("/api/web-config").json()
+
+
+def test_demo_approval_lets_a_visitor_act_as_the_owner_on_the_demo_screen(
+    api: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DEMO_OWNER_APPROVAL", "true")
+    assert api.get("/api/web-config").json()["demoApproval"] == "true"
+    missing = api.post("/api/approvals/AP-9999/resolve", json=APPROVE)
+    assert missing.status_code == 404  # reached the engine, no token needed
+    rep = api.post("/api/approvals/AP-9999/resolve", json={"decision": "approve", "by": "R-01"})
+    assert rep.status_code == 403  # still only the owner's decision
+
+
+def test_demo_approval_opens_nothing_else(api: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEMO_OWNER_APPROVAL", "true")
+    assert api.post("/api/ops/ask", json={"question": "x"}).status_code == 401
+    assert api.post("/api/seed/reset").status_code == 401
