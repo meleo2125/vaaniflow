@@ -192,13 +192,39 @@ _RECEIPT_KEYS: Final = {
 }
 
 
-def _words(language: str) -> dict[str, str]:
-    return _WORDS[normalize_language(language)]
+def _plain(text: str) -> str:
+    """A name from the records must not open or close WhatsApp formatting."""
+    return text.translate({ord(mark): None for mark in "*_~`"})
+
+
+def _bold(text: str) -> str:
+    """WhatsApp bold. The whole line, or the label before the first colon when there is more."""
+    return f"*{text}*"
+
+
+def _label(text: str) -> str:
+    """ "Why: credit limit exceeded" becomes "*Why:* credit limit exceeded"."""
+    head, colon, rest = text.partition(":")
+    return f"*{head}:*{rest}" if colon else text
 
 
 def _line(words: dict[str, str], line: Line) -> str:
     basis = f" ({words['calc']}: {line.basis})" if line.basis else ""
-    return f"• {line.qty} {line.unit} {line.name}{basis} — Rs {line.amount:,}"
+    return f"• *{line.qty} {line.unit}* · {_plain(line.name)}{basis} · Rs {line.amount:,}"
+
+
+_RECEIPT_MARKS: Final = {
+    "approved": "✅",
+    "rejected": "❌",
+    "expired": "⏳",
+    "approved_not_booked": "⚠️",
+    "released": "⚠️",
+    "undone": "↩️",
+}
+
+
+def _words(language: str) -> dict[str, str]:
+    return _WORDS[normalize_language(language)]
 
 
 def owner_request(
@@ -217,17 +243,20 @@ def owner_request(
     """The approval request the owner reads before tapping Approve or Reject."""
     words = _words(language)
     named = [words[_REASON_KEYS[code]] for code in reasons if code in _REASON_KEYS]
-    return "\n".join(
+    sections = [
         [
-            words["head"].format(approval_id=approval_id, order_id=order_id),
-            customer,
-            *(_line(words, line) for line in lines),
-            words["total"].format(total=f"{total:,}"),
-            words["why"].format(reasons=words["and"].join(named)),
-            words["credit"].format(projected=f"{projected:,}", limit=f"{limit:,}"),
-            words["rep"].format(rep=rep),
-        ]
-    )
+            _bold(words["head"].format(approval_id=approval_id, order_id=order_id)),
+            _plain(customer),
+        ],
+        [_line(words, line) for line in lines],
+        [_bold(words["total"].format(total=f"{total:,}"))],
+        [
+            _label(words["why"].format(reasons=words["and"].join(named))),
+            _label(words["credit"].format(projected=f"{projected:,}", limit=f"{limit:,}")),
+        ],
+        [words["rep"].format(rep=_plain(rep))],
+    ]
+    return "\n\n".join("\n".join(section) for section in sections)
 
 
 def owner_receipt(
@@ -235,9 +264,10 @@ def owner_receipt(
 ) -> str:
     """One line to the owner after the decision, so the chat shows what the engine did."""
     words = _words(language)
-    return words[_RECEIPT_KEYS[decision]].format(
+    text = words[_RECEIPT_KEYS[decision]].format(
         approval_id=approval_id, order_id=order_id, total=f"{total:,}"
     )
+    return f"{_RECEIPT_MARKS[decision]} {text}"
 
 
 def retailer_confirmation(
@@ -245,25 +275,27 @@ def retailer_confirmation(
 ) -> str:
     """What the retailer receives once the order is booked: items and total, nothing internal."""
     words = _words(language)
-    return "\n".join(
+    sections = [
         [
-            words["r_head"],
-            words["r_order"].format(customer=customer, order_id=order_id),
-            *(_line(words, line) for line in lines),
-            words["total"].format(total=f"{total:,}"),
-            words["r_thanks"],
-        ]
-    )
+            f"✅ {_bold(words['r_head'])}",
+            words["r_order"].format(customer=_plain(customer), order_id=order_id),
+        ],
+        [_line(words, line) for line in lines],
+        [_bold(words["total"].format(total=f"{total:,}"))],
+        [words["r_thanks"]],
+    ]
+    return "\n\n".join("\n".join(section) for section in sections)
 
 
 def retailer_cancellation(language: str, *, customer: str, order_id: str, total: int) -> str:
     """Sent when an order the retailer was told about is undone."""
     words = _words(language)
-    return "\n".join(
+    sections = [
         [
-            words["r_cancel"],
-            words["r_order"].format(customer=customer, order_id=order_id),
+            f"❌ {_bold(words['r_cancel'])}",
+            words["r_order"].format(customer=_plain(customer), order_id=order_id),
             words["total"].format(total=f"{total:,}"),
-            words["r_sorry"],
-        ]
-    )
+        ],
+        [words["r_sorry"]],
+    ]
+    return "\n\n".join("\n".join(section) for section in sections)
