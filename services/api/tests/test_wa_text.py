@@ -10,6 +10,7 @@ from app.connectors.wa_text import (
     normalize_language,
     owner_receipt,
     owner_request,
+    retailer_cancellation,
     retailer_confirmation,
 )
 
@@ -128,3 +129,36 @@ def test_the_retailer_never_sees_internal_approval_or_credit_details() -> None:
             language, customer="X", order_id="A-1042", lines=LINES, total=12900
         )
         assert "approval" not in text.lower() and "limit" not in text.lower()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_owner_is_told_when_the_rep_undoes_an_approved_order(language: str) -> None:
+    text = owner_receipt(
+        language, approval_id="AP-0007", order_id="A-1042", decision="undone", total=12900
+    )
+    assert "AP-0007" in text and "A-1042" in text and "12,900" in text
+    assert text not in {
+        owner_receipt(language, approval_id="AP-0007", order_id="A-1042", decision=d, total=12900)
+        for d in ("approved", "rejected", "expired", "released")
+    }
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_retailer_is_told_the_order_is_cancelled(language: str) -> None:
+    text = retailer_cancellation(
+        language, customer="Sharma General Store", order_id="A-1042", total=12900
+    )
+    assert "A-1042" in text and "Sharma General Store" in text and "12,900" in text
+    assert text != retailer_confirmation(
+        language, customer="Sharma General Store", order_id="A-1042", lines=LINES, total=12900
+    )
+    assert "AP-" not in text and "approval" not in text.lower() and "credit" not in text.lower()
+
+
+def test_the_cancellation_script_matches_the_language() -> None:
+    kwargs = {"customer": "X", "order_id": "A-1042", "total": 100}
+    assert DEVANAGARI.search(retailer_cancellation("hi", **kwargs))
+    assert TAMIL.search(retailer_cancellation("ta", **kwargs))
+    for language in ("en", "hinglish", "tanglish"):
+        text = retailer_cancellation(language, **kwargs)
+        assert not DEVANAGARI.search(text) and not TAMIL.search(text)

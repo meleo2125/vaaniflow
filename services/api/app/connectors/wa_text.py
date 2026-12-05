@@ -51,6 +51,12 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "r_head": "Order confirmed",
         "r_order": "{customer}, order {order_id}",
         "r_thanks": "Thank you.",
+        "undone": (
+            "{approval_id}: the rep undid order {order_id} (Rs {total}). "
+            "The retailer was told it is cancelled."
+        ),
+        "r_cancel": "Order cancelled",
+        "r_sorry": "This order was cancelled. Please ask your sales rep if you have questions.",
     },
     "hinglish": {
         "head": "Approval {approval_id} · Order {order_id}",
@@ -74,6 +80,12 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "r_head": "Order confirm ho gaya",
         "r_order": "{customer}, order {order_id}",
         "r_thanks": "Shukriya.",
+        "undone": (
+            "{approval_id}: rep ne order {order_id} (Rs {total}) undo kar diya. "
+            "Retailer ko cancel bata diya gaya."
+        ),
+        "r_cancel": "Order cancel ho gaya",
+        "r_sorry": "Yeh order cancel kiya gaya hai. Sawal ho to apne sales rep se poochhiye.",
     },
     "hi": {
         "head": "अनुमति {approval_id} · ऑर्डर {order_id}",
@@ -97,6 +109,12 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "r_head": "आपका ऑर्डर पक्का हो गया",
         "r_order": "{customer}, ऑर्डर {order_id}",
         "r_thanks": "धन्यवाद।",
+        "undone": (
+            "{approval_id}: रेप ने ऑर्डर {order_id} (Rs {total}) वापस ले लिया। "
+            "रिटेलर को रद्द होने की सूचना दी गई।"
+        ),
+        "r_cancel": "ऑर्डर रद्द हो गया",
+        "r_sorry": "यह ऑर्डर रद्द कर दिया गया है। सवाल हो तो अपने सेल्स रेप से पूछें।",
     },
     "tanglish": {
         "head": "Approval {approval_id} · Order {order_id}",
@@ -120,6 +138,12 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "r_head": "Ungal order confirm aayiduchu",
         "r_order": "{customer}, order {order_id}",
         "r_thanks": "Nandri.",
+        "undone": (
+            "{approval_id}: rep order {order_id} (Rs {total}) undo pannitaanga. "
+            "Retailer-ku cancel nu sollitom."
+        ),
+        "r_cancel": "Order cancel aayiduchu",
+        "r_sorry": "Indha order cancel pannapattadhu. Ketkanum-na ungal sales rep-a kelunga.",
     },
     "ta": {
         "head": "ஒப்புதல் {approval_id} · ஆர்டர் {order_id}",
@@ -143,6 +167,12 @@ _WORDS: Final[dict[str, dict[str, str]]] = {
         "r_head": "உங்கள் ஆர்டர் உறுதியானது",
         "r_order": "{customer}, ஆர்டர் {order_id}",
         "r_thanks": "நன்றி.",
+        "undone": (
+            "{approval_id}: பிரதிநிதி ஆர்டர் {order_id} (Rs {total}) ஐ திரும்பப் பெற்றார். "
+            "வியாபாரிக்கு ரத்து எனத் தெரிவிக்கப்பட்டது."
+        ),
+        "r_cancel": "ஆர்டர் ரத்தானது",
+        "r_sorry": "இந்த ஆர்டர் ரத்து செய்யப்பட்டது. கேள்விகள் இருந்தால் உங்கள் விற்பனைப் பிரதிநிதியிடம் கேளுங்கள்.",
     },
 }
 
@@ -158,6 +188,7 @@ _RECEIPT_KEYS: Final = {
     "expired": "late",
     "approved_not_booked": "stuck",
     "released": "released",
+    "undone": "undone",
 }
 
 
@@ -221,5 +252,18 @@ def retailer_confirmation(
             *(_line(words, line) for line in lines),
             words["total"].format(total=f"{total:,}"),
             words["r_thanks"],
+        ]
+    )
+
+
+def retailer_cancellation(language: str, *, customer: str, order_id: str, total: int) -> str:
+    """Sent when an order the retailer was told about is undone."""
+    words = _words(language)
+    return "\n".join(
+        [
+            words["r_cancel"],
+            words["r_order"].format(customer=customer, order_id=order_id),
+            words["total"].format(total=f"{total:,}"),
+            words["r_sorry"],
         ]
     )
