@@ -142,3 +142,23 @@ def test_only_a_successful_draft_edit_withdraws_the_status(tool: str) -> None:
     assert ledger.unbacked("order confirm ho gaya") is None
     ledger.record(tool, ok=True)
     assert ledger.unbacked("order confirm ho gaya") is not None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Abhi tak 13 order confirmed hain.",
+        "Total 13 order confirmed hain",
+        "Abhi tak 2 order confirm ho chuke hain",
+    ],
+)
+def test_a_count_of_orders_is_not_a_claim_that_one_was_placed(text: str) -> None:
+    assert find_claim(text) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Order A-1042 confirmed hai", "1 order confirm ho gaya", "Order confirmed. Total 13 bag."],
+)
+def test_a_real_claim_near_a_number_is_still_found(text: str) -> None:
+    assert find_claim(text) is not None

@@ -17,7 +17,7 @@ from google.genai import types
 from app.agent.approval_bridge import ApprovalBridge, owner_sender
 from app.agent.events import approval_event, draft_event
 from app.agent.evidence import is_affirmative, is_undo_request
-from app.agent.live import LiveSession, open_live, order_tool, receive_typed_turn
+from app.agent.live import LiveSession, data_tools_on, open_live, order_tool, receive_typed_turn
 from app.agent.prompt import build_prompt, catalog_block
 from app.agent.tools import dispatch_batch, turn_evidence
 from app.agent.voice import VoiceSession, voice_lexicon
@@ -534,11 +534,14 @@ async def rep_socket(ws: WebSocket) -> None:
             route_customers,
             voice=voice,
             catalog=(
-                catalog_block(local_customers, skus, mcp=order_tool() == "mcp")
+                catalog_block(
+                    local_customers, skus, mcp=order_tool() == "mcp", data=data_tools_on()
+                )
                 if order_tool() in ("slate", "mcp")
                 else None
             ),
             mcp=order_tool() == "mcp",
+            data=data_tools_on(),
         )
         connection = (
             open_live(model, pack, prompt, voice=True) if voice else open_live(model, pack, prompt)

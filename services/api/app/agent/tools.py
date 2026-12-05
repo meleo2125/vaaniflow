@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from google.genai import types
 
 from app.agent.evidence import typed_quantities
-from app.agent.live import order_tool
+from app.agent.live import data_tools_on, order_tool
 from app.engine.confidence import SpeechEvidence
 from app.engine.drafts import OrderEngine
 from app.tool_models import OpenToolData, ToolFailure
@@ -47,6 +47,8 @@ def dispatch(
         return engine.list_customers(dict(args)).model_dump(mode="json")
     elif name == "area_pending":
         return engine.area_pending(dict(args)).model_dump(mode="json")
+    elif name in ("describe_data", "query_data") and data_tools_on():
+        return getattr(engine, name)(dict(args)).model_dump(mode="json")
     elif name in ("stock_check", "recent_orders") and args.keys() == {"query"}:
         query = args["query"]
         if isinstance(query, str):
@@ -88,6 +90,8 @@ READ_ONLY_TOOLS = frozenset(
         "find_sku",
         "list_customers",
         "area_pending",
+        "describe_data",
+        "query_data",
         "stock_check",
         "recent_orders",
         "get_order",

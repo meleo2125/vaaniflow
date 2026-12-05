@@ -57,6 +57,8 @@ _NOT_A_CLAIM = re.compile(
     _FLAGS,
 )
 _SENTENCE = re.compile(r"[^.!?\n।]+[.!?।]*")
+# "13 order confirmed hain" counts orders, it does not say one was placed. "1 order" still can.
+_COUNT_BEFORE = re.compile(r"(?<!\d)(?:[2-9]|\d{2,})\s+$")
 # One idea per piece: "Order ho gaya aur wapas bhi kar sakte hain" holds a claim and an offer.
 _CLAUSE = re.compile(r"[,;]|\b(?:and|aur|but|par|lekin)\b", _FLAGS)
 
@@ -79,6 +81,8 @@ def claims(text: str) -> Iterator[Claim]:
             for kind, patterns in _KINDS:
                 for pattern in patterns:
                     if match := pattern.search(clause):
+                        if _COUNT_BEFORE.search(clause[: match.start()]):
+                            break
                         yield Claim(kind, match.group(0))
                         break
 

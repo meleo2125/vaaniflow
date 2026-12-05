@@ -59,6 +59,73 @@
           "returns": {"data": {"area": "SV Road", "pending": [{"customer_id": "C-003", "name": "Gupta Provision", "address": "27 SV Road, opposite the post office", "status": "active"}], "handled_today": ["Sharma General Store"], "total_pending": 2}}
         },
         {
+          "name": "describe_data",
+          "description": "Read only. Lists what query_data can answer: the entities (retailers, orders, products), each field with its type and the filters it takes, and what is not shared. Use it when unsure which field holds something. The prompt already carries a short version, so most questions do not need it.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "entity": {"type": "string", "description": "One entity to describe: retailers, orders or products. Leave out for all."}
+            }
+          },
+          "returns": {"data": {"entities": [{"name": "products", "description": "Products the distributor sells. One row per product.", "fields": [{"name": "stock", "type": "number", "description": "Units in the warehouse.", "filter_ops": ["eq", "ne", "in", "gt", "gte", "lt", "lte"]}]}], "restricted": "Credit limits, balances, dues and phone numbers are not shared in this app."}}
+        },
+        {
+          "name": "query_data",
+          "description": "Read only. One structured question over the ERP records: retailers (name, area, address, status, handled_today, order_count, last_order with its items), orders (retailer, status, total, placed_at, items) or products (price, stock, available). Pick the entity, filter with where, name the fields wanted in select, order with order_by, and use limit (1 to 10). For a count read data.total. For a sum, min, max, average or a count per group use aggregate with group_by. Filters: eq, ne, in (give values), gt, gte, lt, lte (numbers and dates), contains (text), like (a name or area said aloud, e.g. 'SV Road wale Sharma ji'). Values are text; dates may be today, yesterday or 2026-12-01. If data.ambiguous is true several retailers fit the name: ask which one, do not pick. Money owed, credit limits and phone numbers are refused. Say the answer, not the whole row.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "entity": {"type": "string", "enum": ["retailers", "orders", "products"], "description": "What to ask about."},
+              "where": {
+                "type": "array",
+                "maxItems": 6,
+                "description": "Filters, all must hold.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "field": {"type": "string"},
+                    "op": {"type": "string", "enum": ["eq", "ne", "in", "gt", "gte", "lt", "lte", "contains", "like"]},
+                    "value": {"type": "string", "description": "The value, as text."},
+                    "values": {"type": "array", "items": {"type": "string"}, "maxItems": 10, "description": "For op in."}
+                  },
+                  "required": ["field", "op"]
+                }
+              },
+              "select": {"type": "array", "maxItems": 12, "items": {"type": "string"}, "description": "Fields to return. Leave out for the usual ones."},
+              "order_by": {
+                "type": "array",
+                "maxItems": 3,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "field": {"type": "string"},
+                    "dir": {"type": "string", "enum": ["asc", "desc"]}
+                  },
+                  "required": ["field"]
+                }
+              },
+              "limit": {"type": "integer", "minimum": 1, "maximum": 10, "description": "Rows to return. Default 5."},
+              "offset": {"type": "integer", "minimum": 0},
+              "group_by": {"type": "string", "description": "One field to group by, with aggregate."},
+              "aggregate": {
+                "type": "array",
+                "maxItems": 4,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "fn": {"type": "string", "enum": ["count", "sum", "min", "max", "avg"]},
+                    "field": {"type": "string", "description": "Needed for sum, min, max, avg."},
+                    "name": {"type": "string", "description": "Name of the result. Optional."}
+                  },
+                  "required": ["fn"]
+                }
+              }
+            },
+            "required": ["entity"]
+          },
+          "returns": {"data": {"entity": "retailers", "rows": [{"name": "Gupta Provision", "address": "27 SV Road, opposite the post office"}], "total": 1, "has_more": false, "ambiguous": false}}
+        },
+        {
           "name": "stock_check",
           "description": "Read only. How many units of a product are available now (stock minus reserved), with unit, price and status (a discontinued product cannot be ordered). Use it for questions such as 'kitna atta bacha hai'. It does not reserve anything.",
           "parameters": {
