@@ -1,6 +1,7 @@
 """Dispatch the enabled Live tools through the order engine."""
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable, Sequence
 
 from google.genai import types
@@ -10,6 +11,8 @@ from app.agent.live import data_tools_on, order_tool
 from app.engine.confidence import SpeechEvidence
 from app.engine.drafts import OrderEngine
 from app.tool_models import OpenToolData, ToolFailure
+
+logger = logging.getLogger(__name__)
 
 
 def turn_evidence(
@@ -31,7 +34,42 @@ def turn_evidence(
     )
 
 
+# What the model is told when a tool raised: the outcome of a write is unknown, so it must not claim
+# either result. The exception text stays in the service log (it can carry internal addresses).
+_TOOL_ERROR_NEXT = (
+    "Do not say the order is placed, booked, cancelled or failed. Tell the rep there was a system "
+    "problem and ask them to say it again."
+)
+
+
 def dispatch(
+    engine: OrderEngine,
+    call: types.FunctionCall,
+    evidence: SpeechEvidence,
+) -> dict[str, object]:
+    """Run one tool. A tool that raises is traced and answered as INTERNAL_ERROR (D-100)."""
+    try:
+        return _dispatch(engine, call, evidence)
+    except Exception as error:
+        logger.warning("Tool %s raised %s: %s", call.name, type(error).__name__, str(error)[:200])
+        engine.emit_trace(
+            engine.session_id,
+            "error",
+            "rule",
+            str(call.name),
+            "error",
+            0,
+            {"error": type(error).__name__},
+        )
+        return ToolFailure(
+            ok=False,
+            code="INTERNAL_ERROR",
+            message="The tool could not finish.",
+            data=OpenToolData(next=_TOOL_ERROR_NEXT),
+        ).model_dump(mode="json")
+
+
+def _dispatch(
     engine: OrderEngine,
     call: types.FunctionCall,
     evidence: SpeechEvidence,
