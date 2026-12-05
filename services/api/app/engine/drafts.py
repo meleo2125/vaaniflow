@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from functools import wraps
 from time import monotonic
 from typing import Concatenate
+from zoneinfo import ZoneInfo
 
 from firebase_admin.firestore import Client
 from pydantic import ValidationError
@@ -23,8 +24,9 @@ from app.engine.claims import Claim, ClaimLedger
 from app.engine.commit import commit_order, idempotency_key
 from app.engine.confidence import SpeechEvidence
 from app.engine.disambiguation import Candidate, ResolutionContext, resolve_entity
-from app.engine.matching import spoken_alias
+from app.engine.matching import split_area, spoken_alias, tokens
 from app.engine.policy import OrderPolicy
+from app.engine.seed import SEED_SESSION
 from app.engine.slate import WINDOW, Slate, SlateMerge, spoken_numbers
 from app.engine.trace import TraceSink, best_effort, emit
 from app.engine.undo import ALREADY_DISPATCHED, commit_undo, latest_confirmed
@@ -33,6 +35,8 @@ from app.packs import ActionPack
 from app.tool_models import (
     Ambiguity,
     ApprovalReason,
+    AreaPendingData,
+    AreaPendingInput,
     ConfirmOrderData,
     ConfirmOrderInput,
     CreditExposureData,
@@ -52,6 +56,7 @@ from app.tool_models import (
     OrderRow,
     PendingApprovalRow,
     PendingApprovalsData,
+    PendingRetailer,
     ReadbackData,
     RecentOrdersData,
     RequestApprovalData,
@@ -921,6 +926,60 @@ class OrderEngine:
             code="OK",
             message=f"{len(rows)} of {len(records)} retailers.",
             data=data,
+        )
+
+    @_traced
+    def area_pending(
+        self, proposal: dict[str, object] | None = None
+    ) -> ToolResult[AreaPendingData]:
+        """Read only: who in one area the rep has not yet handled today. No money figures."""
+        try:
+            asked = AreaPendingInput.model_validate(proposal or {})
+        except ValidationError:
+            return _failure("INVALID_STATE", "Pass the area as the rep said it.")
+        retailers = [row for row in self.erp.list_customers() if row.get("area")]
+        areas = sorted({str(row["area"]) for row in retailers})
+        area, _ = split_area(self.pack, tokens(asked.area), areas, name_needed=False)
+        if area is None:
+            return _failure(
+                "NOT_FOUND",
+                "No retailers in that area.",
+                "Ask the rep which area. Areas: " + ", ".join(areas[:5]) + ".",
+            )
+        # Today runs from midnight in India. History loaded with the seed is not a visit.
+        local = self.clock().astimezone(ZoneInfo("Asia/Kolkata"))
+        since = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
+        pending, handled = [], []
+        for row in sorted(
+            (row for row in retailers if row["area"] == area),
+            key=lambda row: (row.get("route") != self.route, str(row["name"])),
+        ):
+            orders = self.erp.list_recent_orders(str(row["customer_id"]), since)
+            if any(
+                order["status"] not in ("rejected", "undone")
+                and order.get("session_id") != SEED_SESSION
+                for order in orders
+            ):
+                handled.append(str(row["name"]))
+            else:
+                pending.append(
+                    PendingRetailer(
+                        customer_id=str(row["customer_id"]),
+                        name=str(row["name"]),
+                        address=str(row.get("address", "")),
+                        status=str(row.get("status", "active")),
+                    )
+                )
+        return ToolSuccess[AreaPendingData](
+            ok=True,
+            code="OK",
+            message=f"{len(pending)} retailers in {area} not handled today.",
+            data=AreaPendingData(
+                area=area,
+                pending=pending[:10],
+                handled_today=handled,
+                total_pending=len(pending),
+            ),
         )
 
     @_traced

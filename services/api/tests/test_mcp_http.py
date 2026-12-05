@@ -13,7 +13,14 @@ from app.mcp.http import McpHttp
 from tests.test_engine_core import FixtureErp, discard_trace, engine, erp  # noqa: F401
 
 TOKEN = "t-ops-agent"
-READ = {"find_customer", "find_sku", "list_customers", "stock_check", "recent_orders"}
+READ = {
+    "find_customer",
+    "find_sku",
+    "list_customers",
+    "area_pending",
+    "stock_check",
+    "recent_orders",
+}
 HEADERS = {
     "Accept": "application/json, text/event-stream",
     "Content-Type": "application/json",

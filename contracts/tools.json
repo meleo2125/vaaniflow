@@ -16,7 +16,7 @@
           "parameters": {
             "type": "object",
             "properties": {
-              "query": {"type": "string", "description": "The retailer name as spoken, e.g. 'Sharma ji'."}
+              "query": {"type": "string", "description": "The retailer name as spoken, e.g. 'Sharma ji'. Keep an area the rep names with it, e.g. 'SV Road wale Sharma ji': the area picks between retailers with the same name."}
             },
             "required": ["query"]
           },
@@ -45,6 +45,18 @@
             }
           },
           "returns": {"data": {"customers": [{"customer_id": "C-001", "name": "Sharma General Store", "on_route_today": true, "status": "active"}], "total": 8, "has_more": true}}
+        },
+        {
+          "name": "area_pending",
+          "description": "Read only. Who in one area the rep has not handled yet today, so the rep knows who is left to visit. A retailer is handled once the rep has an order for them today that is not rejected or undone; a day starts at midnight in India. Use it when the rep says where they are or asks who is pending or left in an area, e.g. 'I am in SV Road, who is pending?'. Returns up to 10 pending retailers with name, address and account status, the names already handled today, and the pending total. Say the names, not the whole record. It never lists money figures. An area that is not known returns NOT_FOUND and data.next names some areas.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "area": {"type": "string", "description": "The area as spoken, e.g. 'SV Road'."}
+            },
+            "required": ["area"]
+          },
+          "returns": {"data": {"area": "SV Road", "pending": [{"customer_id": "C-003", "name": "Gupta Provision", "address": "27 SV Road, opposite the post office", "status": "active"}], "handled_today": ["Sharma General Store"], "total_pending": 2}}
         },
         {
           "name": "stock_check",

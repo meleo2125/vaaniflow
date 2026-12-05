@@ -67,7 +67,7 @@ def test_a_voice_question_reaches_the_model_with_evidence() -> None:
 
 def test_a_pack_lists_the_read_tools_the_model_may_call() -> None:
     pack = load_pack("distributor_orders")
-    assert pack.read_tools == ["list_customers", "stock_check", "recent_orders"]
+    assert pack.read_tools == ["list_customers", "area_pending", "stock_check", "recent_orders"]
     assert load_pack("delivery_cod").read_tools == []
     names = {
         declaration.name for declaration in live_config(pack, "p").tools[0].function_declarations

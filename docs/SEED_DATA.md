@@ -11,16 +11,18 @@ All numbers below are the source of truth for the golden path. Do not change the
 | D-01 | Imran Shaikh | Driver | Second pack |
 
 ## Customers (`seed/customers.json`)
-| ID | Name | Aliases (spoken) | Route | Limit | Outstanding | Status | Language |
-|---|---|---|---|---|---|---|---|
-| C-001 | Sharma General Store | Sharma ji, Sharma, शर्मा जी, Sharma store | 4 | 40000 | 33600 | active | hi |
-| C-002 | Sharma Kirana | Sharma kirana, Sharma Kirana Bhandar | 7 | 25000 | 4000 | active | hi |
-| C-003 | Gupta Provision | Gupta ji, Gupta, गुप्ता जी | 4 | 60000 | 12000 | active | hi |
-| C-004 | Verma Mart | Verma ji, Verma, वर्मा | 4 | 30000 | 0 | active | hi |
-| C-005 | Khan Stores | Khan bhai, Khan, खान | 4 | 20000 | 21000 | **on_hold** | hi |
-| C-006 | Murugan Stores | Murugan anna, Murugan, முருகன் | 9 | 35000 | 8000 | active | ta |
-| C-007 | Patel Traders | Patel ji, Patel, पटेल | 4 | 80000 | 52000 | active | hi |
-| C-008 | Joshi Super Market | Joshi ji, Joshi | 7 | 45000 | 15000 | active | hi |
+| ID | Name | Aliases (spoken) | Route | Area | Limit | Outstanding | Status | Language |
+|---|---|---|---|---|---|---|---|---|
+| C-001 | Sharma General Store | Sharma ji, Sharma, शर्मा जी, Sharma store | 4 | SV Road | 40000 | 33600 | active | hi |
+| C-002 | Sharma Kirana | Sharma kirana, Sharma Kirana Bhandar | 7 | Station Road | 25000 | 4000 | active | hi |
+| C-003 | Gupta Provision | Gupta ji, Gupta, गुप्ता जी | 4 | SV Road | 60000 | 12000 | active | hi |
+| C-004 | Verma Mart | Verma ji, Verma, वर्मा | 4 | SV Road | 30000 | 0 | active | hi |
+| C-005 | Khan Stores | Khan bhai, Khan, खान | 4 | Market Yard | 20000 | 21000 | **on_hold** | hi |
+| C-006 | Murugan Stores | Murugan anna, Murugan, முருகன் | 9 | Gandhi Nagar | 35000 | 8000 | active | ta |
+| C-007 | Patel Traders | Patel ji, Patel, पटेल | 4 | Market Yard | 80000 | 52000 | active | hi |
+| C-008 | Joshi Super Market | Joshi ji, Joshi | 7 | Station Road | 45000 | 15000 | active | hi |
+
+Each customer also has an `address` (one line, synthetic) in `seed/customers.json`. SV Road holds C-001, C-003 and C-004; Station Road C-002 and C-008; Market Yard C-005 and C-007; Gandhi Nagar C-006. "SV Road wale Sharma ji" is C-001; "Station Road wale Sharma" is C-002. Orders in the seed carry the session `seed-history` and never count as visited today.
 
 Ambiguity test: "Sharma" alone matches C-001 and C-002. C-001 is on Ravi's route today (route 4), C-002 is not, so route-aware ranking should pick C-001 but still ask if the spoken form is only "Sharma" (score gap under 0.1 after route boost: ask).
 `avg_line_qty_by_sku` for C-001: `SKU-ATTA-10: 18`, `SKU-PARLEG-12: 8`, `SKU-RICE-25: 6`.

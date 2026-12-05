@@ -54,6 +54,10 @@ class ListCustomersInput(ToolInput):
     offset: NonNegativeInt = 0
 
 
+class AreaPendingInput(ToolInput):
+    area: Annotated[str, Field(min_length=1, max_length=60)]
+
+
 class CustomerInput(ToolInput):
     customer_id: str
 
@@ -276,6 +280,20 @@ class ListCustomersData(ToolData):
     has_more: bool
 
 
+class PendingRetailer(ToolModel):
+    customer_id: str
+    name: str
+    address: str
+    status: str
+
+
+class AreaPendingData(ToolData):
+    area: str
+    pending: list[PendingRetailer]
+    handled_today: list[str]
+    total_pending: int
+
+
 class StockRow(ToolModel):
     sku_id: str
     name: str
@@ -458,6 +476,7 @@ TOOL_MODELS: dict[str, tuple[type[ToolInput], object]] = {
     "find_customer": (QueryInput, ToolResult[FindCustomerData]),
     "find_sku": (QueryInput, ToolResult[FindSkuData]),
     "list_customers": (ListCustomersInput, ToolResult[ListCustomersData]),
+    "area_pending": (AreaPendingInput, ToolResult[AreaPendingData]),
     "stock_check": (QueryInput, ToolResult[StockCheckData]),
     "recent_orders": (QueryInput, ToolResult[RecentOrdersData]),
     "draft_order": (DraftOrderInput, ToolResult[DraftOrderData]),

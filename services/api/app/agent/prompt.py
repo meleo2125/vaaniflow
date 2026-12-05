@@ -18,7 +18,8 @@ def catalog_block(customers: list[Record], skus: list[Record], *, mcp: bool = Fa
     def row(record: Record, id_field: str) -> str:
         aliases = ", ".join(cast(list[str], record.get("aliases", [])))
         unit = f" [{record['unit']}]" if "unit" in record else ""
-        return f"- {record[id_field]}: {record['name']}{unit} ({aliases})"
+        area = f", {record['area']}" if record.get("area") else ""
+        return f"- {record[id_field]}: {record['name']}{unit} ({aliases}{area})"
 
     header = (
         "CATALOG (ids you may use in draft_order; the names reps use are in brackets)"
