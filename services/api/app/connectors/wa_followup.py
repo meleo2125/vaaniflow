@@ -13,7 +13,12 @@ import os
 from firebase_admin.firestore import Client
 
 from app.connectors import whatsapp
-from app.connectors.wa_text import Line, owner_receipt, retailer_confirmation
+from app.connectors.wa_text import (
+    Line,
+    owner_receipt,
+    retailer_cancellation,
+    retailer_confirmation,
+)
 from app.engine import approvals
 from app.engine.trace import best_effort, emit
 
@@ -96,3 +101,43 @@ async def announce(approval_id: str, *, client: Client | None = None) -> None:
             await _send(session_id, os.getenv("RETAILER_WHATSAPP"), text, "wa_retailer", order_id)
     except Exception as error:
         logger.warning("WhatsApp follow-up skipped (%s)", type(error).__name__)
+
+
+async def announce_undo(order_id: str, *, client: Client | None = None) -> None:
+    """The rep undid an order that went through an approval: tell the owner and the retailer.
+
+    The retailer was only ever told about orders that were booked after an approval, so only
+    those get a cancellation.
+    """
+    try:
+        client = client or approvals._shared_client()
+        order = await asyncio.to_thread(
+            lambda: client.collection("orders").document(order_id).get().to_dict() or {}
+        )
+        approval_id = order.get("approval_id")
+        if order.get("status") != "undone" or not approval_id:
+            return
+        loaded = await asyncio.to_thread(_load, client, str(approval_id))
+        if loaded is None:
+            return
+        approval, order, customer = loaded
+        language = str(approval.get("language", "en"))
+        total = int(order.get("total", 0))
+        session_id = approval.get("session_id")
+        receipt = owner_receipt(
+            language,
+            approval_id=str(approval_id),
+            order_id=order_id,
+            decision="undone",
+            total=total,
+        )
+        await _send(session_id, os.getenv("OWNER_WHATSAPP"), receipt, "wa_owner_undo", order_id)
+        if customer["id"] == os.getenv("RETAILER_CUSTOMER_ID", "C-001"):
+            text = retailer_cancellation(
+                language, customer=str(customer.get("name", "")), order_id=order_id, total=total
+            )
+            await _send(
+                session_id, os.getenv("RETAILER_WHATSAPP"), text, "wa_retailer_undo", order_id
+            )
+    except Exception as error:
+        logger.warning("WhatsApp undo follow-up skipped (%s)", type(error).__name__)

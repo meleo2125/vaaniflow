@@ -320,3 +320,47 @@ async def test_a_refused_send_logs_the_safe_reason_not_the_number(
         await wa_followup.announce("AP-0007", client=session.client)
     assert "Meta HTTP 400 {'code': 131030}" in caplog.text
     assert "555" not in caplog.text
+
+
+async def test_undoing_a_booked_order_tells_the_owner_and_the_retailer(
+    session: Session, sent: AsyncMock
+) -> None:
+    session.engine.language = "hinglish"
+    session.golden()
+    session.ask_owner()
+    approve(session)
+    assert session.engine.undo_order({"order_id": "A-1042"}).ok
+    await wa_followup.announce_undo("A-1042", client=session.client)
+    recipients = {call.args[0]: call.args[1] for call in sent.await_args_list}
+    assert set(recipients) == {"+1 555-010-0123", "+1 555-010-0456"}
+    assert "AP-0007" in recipients["+1 555-010-0123"] and "undo" in recipients["+1 555-010-0123"]
+    assert "A-1042" in recipients["+1 555-010-0456"] and "AP-" not in recipients["+1 555-010-0456"]
+
+
+async def test_undo_says_nothing_about_an_order_that_never_went_through_an_approval(
+    session: Session, sent: AsyncMock
+) -> None:
+    update = session.says(
+        "Sharma ji 5 bag das kilo atta",
+        {
+            "customer": {"query": "Sharma ji"},
+            "items": [{"sku": {"query": "10 kilo atta"}, "qty": 5, "unit": "bag"}],
+        },
+    )
+    assert update.ok, update
+    assert session.engine.readback().ok
+    session.now += timedelta(seconds=1)
+    session.engine.record_user_turn("haan")
+    confirmed = session.engine.confirm_order({"rep_confirmed": True})
+    assert confirmed.ok
+    session.engine.undo_order({"order_id": confirmed.data.order_id})
+    await wa_followup.announce_undo(confirmed.data.order_id, client=session.client)
+    sent.assert_not_awaited()
+
+
+async def test_an_order_that_is_not_undone_sends_nothing(session: Session, sent: AsyncMock) -> None:
+    session.golden()
+    session.ask_owner()
+    approve(session)
+    await wa_followup.announce_undo("A-1042", client=session.client)
+    sent.assert_not_awaited()

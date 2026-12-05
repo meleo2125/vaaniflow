@@ -21,6 +21,7 @@ from app.agent.live import LiveSession, open_live, order_tool, receive_typed_tur
 from app.agent.prompt import build_prompt, catalog_block
 from app.agent.tools import dispatch_batch, turn_evidence
 from app.agent.voice import VoiceSession, voice_lexicon
+from app.connectors import wa_followup
 from app.connectors.firestore import FirestoreConnector
 from app.engine import approvals
 from app.engine.claims import error_message, rep_correction
@@ -132,6 +133,8 @@ class TypedSession:
                 "status": data["status"],
             }
         )
+        if data["status"] == "undone":
+            await wa_followup.announce_undo(str(data["order_id"]))
 
     async def _order_reply(self, tool: str, result: dict) -> str:
         if result["ok"] and result["code"] == "OK":
