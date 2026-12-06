@@ -41,8 +41,13 @@ type Unbound = Literal["unheard", "unit", "limit"]
 def _forms(text: str, pack: ActionPack) -> tuple[str, ...]:
     """Comparable word forms: spoken numbers as digits, units unified, scripts transliterated."""
     numbers = pack.lexicon["number_words"]
+    letters = pack.lexicon.get("letter_names", {})
     return tuple(
-        phonetic(str(numbers[word]) if isinstance(numbers.get(word), int) else singular(word))
+        phonetic(
+            str(numbers[word])
+            if isinstance(numbers.get(word), int)
+            else (letters.get(word) or [singular(word)])[0]
+        )
         for word in _words(text)
     )
 

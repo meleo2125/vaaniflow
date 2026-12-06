@@ -106,3 +106,27 @@ def test_a_low_confidence_line_tells_the_model_what_to_ask_and_do(rep: Rep) -> N
     next_step = result.data.next
     assert next_step is not None and "Bath soap (4 pack, 48 case)" in next_step
     assert "repeat" in next_step and "update_order" in next_step
+
+
+def test_parle_g_sent_in_latin_is_supported_by_a_devanagari_transcript(rep: Rep) -> None:
+    """The noise test heard "पार्ले जी" while the model sent "Parle G": the line was rejected and
+    the rep was asked for the name again, even on clean audio."""
+    result = rep.says(
+        "शर्मा जी के यहां आठ बैग 10 किलो आटा और 10 केस पार्ले जी लिख दो।",
+        {
+            "customer": {"heard": "Sharma ji", "query": "Sharma ji"},
+            "items": [
+                {
+                    "sku": {"id": "SKU-ATTA-10", "heard": "10 kilo atta", "query": "10 kilo atta"},
+                    "qty": 8,
+                    "unit": "bag",
+                },
+                {
+                    "sku": {"id": "SKU-PARLEG-12", "heard": "Parle G", "query": "Parle-G"},
+                    "qty": 10,
+                    "unit": "case",
+                },
+            ],
+        },
+    )
+    assert [line.status for line in result.data.lines] == ["ok", "ok"]

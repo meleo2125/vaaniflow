@@ -61,6 +61,9 @@ lexicon:
     needs_unit_after: [do, "दो"]
     # A count next to one of these is a fraction, decimal, sign or larger compound number.
     modifiers: [minus, negative, point, decimal, half, adha, aadha, thousand, lakh, crore, hazaar, hajar, "डेढ़", "ढाई", "आधा", "हजार", "हज़ार", "दशमलव"]
+  # A letter said aloud, as the speech recogniser spells it in Devanagari: "Parle-G" is heard as "पार्ले जी".
+  letter_names:
+    g: [ji]
   # Spoken count words the engine looks for in the rep's own transcript before it accepts a quantity.
   number_words:
     ek: 1
