@@ -16,12 +16,23 @@ from typing import Literal
 from app.agent.evidence import is_affirmative
 from app.connectors.firestore import Record
 from app.engine.confidence import SpeechEvidence
-from app.engine.disambiguation import Candidate, ResolutionContext, resolve_entity
-from app.engine.matching import contains, mass_unit, phonetic, singular, tokens
+from app.engine.disambiguation import Candidate, Resolution, ResolutionContext, resolve_entity
+from app.engine.matching import (
+    COVERED_NAME,
+    MATCH_GAP,
+    contains,
+    filler_words,
+    mass_unit,
+    measure_unit,
+    phonetic,
+    singular,
+    tokens,
+    unknown_words,
+)
 from app.packs import ActionPack
 from app.tool_models import EntityRefInput, UpdateItemInput, UpdateOrderInput
 
-WINDOW = 3  # the current turn and the two before it
+WINDOW = 6  # the current turn and the five before it
 OPTION_LIMIT = 3
 
 type Unbound = Literal["unheard", "unit", "limit"]
@@ -30,8 +41,13 @@ type Unbound = Literal["unheard", "unit", "limit"]
 def _forms(text: str, pack: ActionPack) -> tuple[str, ...]:
     """Comparable word forms: spoken numbers as digits, units unified, scripts transliterated."""
     numbers = pack.lexicon["number_words"]
+    letters = pack.lexicon.get("letter_names", {})
     return tuple(
-        phonetic(str(numbers[word]) if isinstance(numbers.get(word), int) else singular(word))
+        phonetic(
+            str(numbers[word])
+            if isinstance(numbers.get(word), int)
+            else (letters.get(word) or [singular(word)])[0]
+        )
         for word in _words(text)
     )
 
@@ -54,7 +70,7 @@ def pack_size_digits(text: str, pack: ActionPack) -> str:
         if isinstance(numbers.get(part.lower()), int)
         and part.lower() not in ambiguous
         and index + 1 < len(parts)
-        and mass_unit(parts[index + 1].lower()) == "kg"
+        and measure_unit(parts[index + 1].lower()) in {"kg", "g", "l", "ml"}
         else part
         for index, part in enumerate(parts)
     )
@@ -190,6 +206,39 @@ def _support(
     return None
 
 
+def _said_by_name(
+    candidate: Candidate, window: Sequence[SpeechEvidence], pack: ActionPack
+) -> SpeechEvidence | None:
+    """The model sent a name the rep did not say (the catalog's "Sharma General Store" for the rep's
+    "Sharma ji"). When the rep did say one of this entity's own names in a recent turn, that turn is
+    the evidence; otherwise there is none."""
+    names = [_forms(name, pack) for name in (candidate.name, *candidate.aliases)]
+    for turn in reversed(window):
+        forms = _forms(turn.transcript or "", pack)
+        if any(name and contains(forms, name) for name in names):
+            return turn
+    return None
+
+
+def _clear_lead(resolution: Resolution) -> bool:
+    """The first match fits the words well (at least the score a covered name gets with one
+    word set aside) and leads the second by a clear margin. A tie, as for "atta" between three
+    sizes, never counts: the model may not choose for the rep. Without the floor, two products in
+    one heard text ("dal tea") would be taken as the first."""
+    top, rest = resolution.ranked[0], resolution.ranked[1:]
+    return (
+        resolution.decision == "ask_yes_no"
+        and top.text_score >= COVERED_NAME - 0.1 - 1e-9
+        and all(top.text_score - other.text_score >= MATCH_GAP for other in rest)
+    )
+
+
+def _only_filler_left(pack: ActionPack, rows: list[Record], words: str) -> bool:
+    """Every word the catalog does not know is a polite filler. "Tata" or "mustard" could be a
+    brand or a different product the catalog lacks; the engine cannot tell, so it asks."""
+    return set(unknown_words(pack, rows, words)) <= filler_words(pack)
+
+
 def resolve_ref(
     pack: ActionPack,
     kind: Literal["customer", "sku"],
@@ -216,6 +265,17 @@ def resolve_ref(
     if resolution.decision == "proceed":
         if proven and top.id != ref.id:
             return Resolved(problem="rejected")
+        return Resolved(entity_id=top.id, turn=turn or _said_by_name(top, window, pack) or current)
+    if (
+        kind == "sku"
+        and proven
+        and top.id == ref.id
+        and _clear_lead(resolution)
+        and _only_filler_left(pack, rows, pack_size_digits(words, pack))
+    ):
+        # (Products only: a retailer the catalog lacks must still be asked about.)
+        # The model named the product, the rep's own words are in the transcript, and the matcher
+        # puts that same product clearly first. Asking again would only repeat the rep's words.
         return Resolved(entity_id=top.id, turn=turn or current)
     options = tuple(row.candidate.id for row in resolution.ranked[:OPTION_LIMIT])
     return Resolved(options=options, turn=turn or current)
@@ -425,16 +485,33 @@ class SlateMerge:
             ),
             None,
         )
+        units = unit_words(self.pack, str(sku["unit"]))
+        if start is None and target:
+            return self._carried(line, item, units)
         if start is None or not target:
             return False
         end = start + len(target) - 1
-        units = unit_words(self.pack, str(sku["unit"]))
         near = sorted(
             (min(abs(c.index - start), abs(c.index - end)), c.value)
             for c in self.counted
             if c.after in units
         )
         return bool(near) and near[0][1] == item.qty and (len(near) == 1 or near[0][0] < near[1][0])
+
+    def _carried(self, line: Line, item: UpdateItemInput, units: set[str]) -> bool:
+        """The product was named in an earlier turn ("atta", then "10 kilo wala", then "5 bag").
+        Its count is the one number in this turn followed by the product's own unit word, and only
+        when no other line in the order is sold in that unit, so the count cannot belong to
+        another line."""
+        others = [
+            ln
+            for ln in self.slate.lines
+            if ln.key != line.key
+            and ln.sku_id
+            and unit_words(self.pack, str(self.skus[ln.sku_id]["unit"])) == units
+        ]
+        matching = [c for c in self.counted if c.after in units]
+        return not others and len(matching) == 1 and matching[0].value == item.qty
 
     def _calculation(self, line: Line, item: UpdateItemInput) -> str | None:
         """The checked, speakable basis of a calculated quantity, or None to refuse it."""

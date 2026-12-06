@@ -20,6 +20,7 @@ from app.agent.evidence import is_affirmative
 from app.agent.live import LiveSession
 from app.agent.tools import READ_ONLY_TOOLS, dispatch, dispatch_batch
 from app.connectors.firestore import Record
+from app.engine import approvals
 from app.engine.claims import error_message, model_correction
 from app.engine.confidence import SpeechEvidence
 from app.engine.drafts import OrderEngine
@@ -212,7 +213,9 @@ class VoiceSession:
         self.engine.record_user_turn("", junk=True)
         if notify:
             await self.emit("transcript.agent", text=REASK, final=True)
-            self._trace("speak", "agent", "agent_text", 0, conversation_detail(REASK))
+            self._trace(
+                "speak", "agent", "agent_text", 0, conversation_detail(REASK, speaker="agent")
+            )
         await asyncio.to_thread(
             self.engine.emit_trace,
             self.engine.session_id,
@@ -309,7 +312,9 @@ class VoiceSession:
                 "system",
                 "transcript_final",
                 self._ms_since_speech_end(),
-                conversation_detail(text, speech_end_seen=self.speech_end_rx is not None),
+                conversation_detail(
+                    text, speaker="rep", speech_end_seen=self.speech_end_rx is not None
+                ),
             )
         await self.emit("state", value="thinking")
         async with self.engine_lock:
@@ -349,12 +354,33 @@ class VoiceSession:
         if self.turn.rejected:
             return call, _tool_failure("INVALID_STATE", REASK, f"Say '{REASK}' and nothing else")
         if call.name == "confirm_order" and not self._yes_stands():
+            # Without a fresh read-back the rep's next yes could never count: the model would
+            # repeat the old text and loop. Take the current read-back now so the engine can
+            # check it when it is spoken.
+            speak = await self._refresh_readback()
             return call, _tool_failure(
                 "NO_USER_CONFIRMATION",
                 "Read back the current draft and wait for confirmation.",
-                "Call readback first, speak it, and wait for a new direct yes.",
+                (
+                    f"Speak this word for word, then ask 'Confirm karun?' and wait for a new "
+                    f"direct yes: {speak}"
+                    if speak
+                    else "Call readback first, speak it, and wait for a new direct yes."
+                ),
             )
         return call, None
+
+    async def _refresh_readback(self) -> str | None:
+        """The current draft's read-back, armed to be checked against what the agent speaks."""
+        if self.engine.draft is None:
+            return None
+        async with self.engine_lock:
+            result = await self._call(types.FunctionCall(name="readback", args={}))
+        if not result["ok"]:
+            return None
+        data = result["data"]
+        self.turn.readback = (data["draft_id"], data["version"], data["speak"])
+        return str(data["speak"])
 
     async def _after(self, call: types.FunctionCall, result: dict) -> None:
         if not result["ok"]:
@@ -423,7 +449,9 @@ class VoiceSession:
         transcript = "".join(turn.output_parts).strip()
         if transcript:
             await self.emit("transcript.agent", text=transcript, final=True)
-            self._trace("speak", "agent", "agent_text", 0, conversation_detail(transcript))
+            self._trace(
+                "speak", "agent", "agent_text", 0, conversation_detail(transcript, speaker="agent")
+            )
             await self._check_claim(turn, transcript)
         draft = self.engine.draft
         if (
@@ -687,36 +715,51 @@ class VoiceSession:
             await asyncio.sleep(0.1)
 
     async def _approval_event(self, event: dict[str, object]) -> None:
-        draft = self.engine.draft
-        if draft is None or draft.approval_id != event["approval_id"]:
-            return
-        approval_id = event["approval_id"]
-        await self.ws.send_json(approval_event(str(approval_id), str(event["status"])))
-        if event["status"] == "approved":
-            async with self.engine_lock:
-                readback = await asyncio.to_thread(self.engine.readback)
-            if not readback.ok:
-                await self._inject(
-                    f"SYSTEM EVENT: approval {approval_id} approved by owner, but the order "
-                    f"cannot be confirmed: {readback.message} Tell the rep in one sentence."
-                )
-                return
-            speak = readback.data.speak
-            await self._inject(
-                f"SYSTEM EVENT: approval {approval_id} approved by owner. "
-                f'Say exactly: "Approval aa gaya. {speak} Confirm karun?" '
-                "This is not the rep's confirmation.",
-                (readback.data.draft_id, readback.data.version, speak),
+        """The owner answered. The engine has already booked or released the order; say so.
+
+        Events are delivered per approval, so this session asked for it. The rep may have started
+        another order since, so the words name the order by its ID and retailer."""
+        status = str(event["status"])
+        approval_id = str(event["approval_id"])
+        order_id = str(event.get("order_id", ""))
+        order_status = str(event.get("order_status", ""))
+        name = str(event.get("customer", ""))
+        total = int(event.get("total") or 0)
+        await self.ws.send_json(approval_event(approval_id, status))
+        if order_id and order_status in ("confirmed", "rejected"):
+            update: dict[str, object] = {
+                "type": "order.update",
+                "order_id": order_id,
+                "status": order_status,
+            }
+            draft = self.engine.draft
+            if draft is not None and draft.approval_id != approval_id:
+                update["earlier"] = True
+            await self.ws.send_json(update)
+        if status == "approved" and order_status == "confirmed":
+            # The booking is a fact in the records, so the claim guard must not call it false.
+            self.engine.claims.status = "placed"
+            line = f"Approval aa gaya. Order {order_id} confirmed, {name}, total Rs {total:,}."
+        elif status == "approved":
+            line = (
+                f"Approval aa gaya, par order {order_id} ({name}) abhi book nahi hua. "
+                "Owner ERP me dekh sakte hain."
             )
-            return
-        outcome = (
-            "expired because the owner did not answer in 15 minutes"
-            if event["status"] == "expired"
-            else "rejected by owner"
-        )
+        elif status == "released":
+            line = (
+                f"Order {order_id} ({name}) approve hua tha par book nahi ho paya, "
+                "isliye release kar diya."
+            )
+        elif status == "expired":
+            minutes = int(approvals.TIMEOUT.total_seconds() // 60)
+            line = (
+                f"Owner ne {minutes} minute me jawab nahi diya. Order {order_id} ({name}) nahi hua."
+            )
+        else:
+            line = f"Owner ne order {order_id} ({name}) reject kar diya. Order nahi hua."
         await self._inject(
-            f"SYSTEM EVENT: approval {approval_id} {outcome}. The order was not placed. "
-            "Tell the rep in one sentence and offer to reduce the quantity."
+            f"SYSTEM EVENT: approval {approval_id} is {status}. "
+            f'Say exactly: "{line}" Do not ask the rep to confirm; this is already recorded.'
         )
 
     async def _pump_approvals(self) -> None:

@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from firebase_admin.firestore import Client
+from google.cloud.firestore_v1.base_query import FieldFilter
 from google.genai import types
 
 from app.agent.approval_bridge import ApprovalBridge, owner_sender
@@ -28,13 +29,27 @@ from app.engine.claims import error_message, rep_correction
 from app.engine.confidence import SpeechEvidence
 from app.engine.drafts import OrderEngine
 from app.engine.trace import TraceWriter, conversation_detail
-from app.limits import LIMITS, session_seconds
+from app.limits import LIMITS, session_seconds, start_seconds
 from app.mcp.host import McpToolHost
 from app.mcp.server import ALLOW
 from app.packs import load_pack
 from app.tokens import env_token
 
 router = APIRouter()
+
+# Public session ids in use right now (this process; the service runs one instance).
+ACTIVE_SESSIONS: set[str] = set()
+
+
+def _session_used(client: Client, session_id: str) -> bool:
+    """True when orders or trace events already carry this session id."""
+    for name in ("orders", "trace_events"):
+        query = client.collection(name).where(filter=FieldFilter("session_id", "==", session_id))
+        if next(iter(query.limit(1).stream()), None) is not None:
+            return True
+    return False
+
+
 logger = logging.getLogger(__name__)
 REP = "R-01"
 PACK = "distributor_orders"
@@ -145,7 +160,7 @@ class TypedSession:
             "agent_text",
             "ok",
             0,
-            conversation_detail(text),
+            conversation_detail(text, speaker="agent"),
         )
 
     async def _order_update(self, data: dict) -> None:
@@ -202,7 +217,7 @@ class TypedSession:
             "transcript_final",
             "ok",
             0,
-            conversation_detail(text),
+            conversation_detail(text, speaker="rep"),
         )
         await self.ws.send_json({"type": "state", "value": "thinking"})
         if is_yes:
@@ -506,7 +521,8 @@ async def rep_socket(ws: WebSocket) -> None:
         await ws.close(code=1011)
         return
     public = _is_public(ws)
-    if public and (refusal := LIMITS.admit(_client_address(ws))):
+    address = _client_address(ws)
+    if public and (refusal := LIMITS.admit(address)):
         await _error(ws, "INVALID_STATE", refusal)
         await ws.close(code=1013)
         return
@@ -515,8 +531,14 @@ async def rep_socket(ws: WebSocket) -> None:
     bridge: ApprovalBridge | None = None
     engine: OrderEngine | None = None
     time_limit = asyncio.timeout(session_seconds() if public else None)
+    claimed = False
     try:
-        start = await _frame(ws)
+        try:
+            start = await asyncio.wait_for(_frame(ws), start_seconds() if public else None)
+        except TimeoutError:
+            await _error(ws, "INVALID_STATE", "No start message arrived. Start a new session.")
+            await ws.close(code=1008)
+            return
         if start.get("type") != "start" or start.get("pack") != PACK or start.get("rep_id") != REP:
             await _error(ws, "INVALID_STATE", "Start the distributor orders demo first.")
             await ws.close(code=1008)
@@ -524,6 +546,18 @@ async def rep_socket(ws: WebSocket) -> None:
         pack = load_pack(PACK)
         project = os.getenv("GCP_PROJECT_ID") or "demo-no-project"
         client = Client(project=project)
+        if public:
+            # The session id is all that undo checks, so a visitor must not adopt an id that
+            # another session has used or is using (D-100).
+            claimed = session_id not in ACTIVE_SESSIONS
+            if claimed:
+                ACTIVE_SESSIONS.add(session_id)
+            if not claimed or await asyncio.to_thread(_session_used, client, session_id):
+                await _error(
+                    ws, "INVALID_STATE", "This session id is already in use. Start a new session."
+                )
+                await ws.close(code=1008)
+                return
         erp = FirestoreConnector(project, client=client)
         traces = TraceWriter()
         loop = asyncio.get_running_loop()
@@ -611,8 +645,10 @@ async def rep_socket(ws: WebSocket) -> None:
         except (WebSocketDisconnect, RuntimeError):
             pass
     finally:
+        if claimed:
+            ACTIVE_SESSIONS.discard(session_id)
         if public:
-            LIMITS.release()
+            LIMITS.release(address)
         if bridge is not None:
             bridge.close()
         if engine is not None:

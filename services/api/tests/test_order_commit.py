@@ -343,3 +343,17 @@ def test_a_confirmed_order_tells_the_model_how_to_undo_it(scenario: Scenario) ->
     result = scenario.engine.confirm_order({"rep_confirmed": True})
     assert result.ok and result.data.next is not None
     assert "undo_order" in result.data.next and "A-1042" not in result.data.next
+
+
+def test_a_retry_after_an_error_that_hit_after_the_commit_counts_as_placed(
+    scenario: Scenario,
+) -> None:
+    """D-100: the commit landed but the answer was lost; the retry must back "order placed"."""
+    scenario.draft()
+    scenario.confirmable()
+    assert scenario.engine.confirm_order({"rep_confirmed": True}).ok
+    scenario.engine.claims.status = None  # the first call raised before its result was recorded
+    replay = scenario.engine.confirm_order({"rep_confirmed": True})
+    assert replay.ok and replay.code == "IDEMPOTENT_REPLAY"
+    assert scenario.engine.claims.status == "placed"
+    assert len(scenario.records("orders")) == 14  # still one new order
