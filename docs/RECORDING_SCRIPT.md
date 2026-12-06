@@ -21,6 +21,26 @@ Cut to 1:50 afterwards. Agent replies are generated, so do not memorise them. Ke
 | 7 | | "Atta do bag." | Agent asks which atta: 5, 10 or 20 kg. It does not pick one. |
 | 8 | Click End session | | Stop both recordings. |
 
+## Extra lines: address, retailer and stock questions (read-only, change no data)
+Tested typed on the live app (revision 00030) on 6 Dec; answers are generated, so the wording varies. Say them at the start
+(before line 1) or after line 7. Each answer comes from the records, not from the model's memory.
+
+| # | You say | Expect (the facts) |
+|---|---|---|
+| A | "Atta das kilo ka stock kitna hai?" | 200 bags (after an order is booked and before undo it is 175) |
+| B | "Parle-G kitna bacha hai?" | 80 cases |
+| C | "Toor dal ka stock batao." | 60 bags |
+| D | "Verma Mart kahan hai?" | 9 SV Road, near the bus stop |
+| E | "SV Road wale Sharma ji ka address kya hai?" | 14 SV Road, near Shiv Mandir |
+| F | "SV Road pe kaun kaun baaki hai?" | Gupta Provision, Sharma General Store and Verma Mart |
+| G | "Gupta Provision ka last order kya tha?" | 10 bags Atta 10 kg and 5 bags Toor dal 5 kg |
+| H | "Sabse bada order kiska hai?" | Gupta Provision, Rs 24,000 |
+| I | "Sharma ji ka outstanding kitna hai?" | Refused: it says it cannot share credit or balance. Good for the "it knows its limits" beat. |
+
+A good beat: say "Sharma ji ka address kya hai?" without "SV Road wale". There are two Sharmas (General Store on SV Road, Kirana on
+Station Road), so the agent asks which one instead of picking. Then answer "SV Road wale".
+Do not ask for the address of a shop and then order in the same breath; let the agent finish each answer first.
+
 Total spoken: five sentences plus "Haan, maang lo". If the agent talks over you, wait for it to finish before the next line.
 
 ## If something goes wrong
