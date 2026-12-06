@@ -504,37 +504,65 @@ def approval_voice_session():
 
 
 @pytest.mark.asyncio
-async def test_approved_event_speaks_the_read_back_in_an_injected_turn():
+async def test_approved_event_says_the_order_is_booked_in_an_injected_turn():
+    """A phone test: the owner approved on WhatsApp, the engine booked the order, and the voice
+    session said nothing; asked, the agent answered that no approval had come."""
     session, _ = approval_voice_session()
-    session.engine.readback = Mock(
-        return_value=SimpleNamespace(
-            ok=True, data=SimpleNamespace(draft_id="draft", version=2, speak="Total Rs 12,900.")
-        )
+    await session._approval_event(
+        {
+            "approval_id": "AP-0007",
+            "status": "approved",
+            "order_id": "A-1042",
+            "order_status": "confirmed",
+            "total": 12900,
+            "customer": "Sharma General Store",
+        }
     )
-    await session._approval_event({"approval_id": "AP-0007", "status": "approved"})
     sent = session.live.send_client_content.await_args.kwargs
     text = sent["turns"].parts[0].text
-    assert text.startswith("SYSTEM EVENT: approval AP-0007 approved by owner.")
-    assert 'Say exactly: "Approval aa gaya. Total Rs 12,900. Confirm karun?"' in text
+    assert text.startswith("SYSTEM EVENT: approval AP-0007 is approved.")
+    assert (
+        "Approval aa gaya. Order A-1042 confirmed, Sharma General Store, total Rs 12,900." in text
+    )
     assert sent["turn_complete"] is True
-    assert session.turn.readback == ("draft", 2, "Total Rs 12,900.")
-    assert session.turn.evidence is not None and not session.turn.confirmed
+    assert session.turn.readback is None and not session.turn.confirmed
+    assert session.engine.claims.status == "placed"
+    updates = [c.args[0] for c in session.ws.send_json.await_args_list]
+    assert {"type": "order.update", "order_id": "A-1042", "status": "confirmed"} in updates
 
 
 @pytest.mark.asyncio
-async def test_rejected_event_tells_the_rep_and_arms_no_read_back():
+async def test_approved_but_not_booked_event_does_not_claim_a_booking():
     session, _ = approval_voice_session()
-    await session._approval_event({"approval_id": "AP-0007", "status": "rejected"})
+    await session._approval_event(
+        {
+            "approval_id": "AP-0007",
+            "status": "approved",
+            "order_id": "A-1042",
+            "order_status": "pending_approval",
+            "customer": "Sharma General Store",
+        }
+    )
     text = session.live.send_client_content.await_args.kwargs["turns"].parts[0].text
-    assert "rejected by owner" in text and "not placed" in text
-    assert session.turn.readback is None
+    assert "abhi book nahi hua" in text
+    assert session.engine.claims.status != "placed"
 
 
 @pytest.mark.asyncio
-async def test_events_for_another_approval_are_ignored():
+async def test_rejected_event_tells_the_rep_the_order_did_not_happen():
     session, _ = approval_voice_session()
-    await session._approval_event({"approval_id": "AP-0099", "status": "approved"})
-    session.live.send_client_content.assert_not_awaited()
+    await session._approval_event(
+        {
+            "approval_id": "AP-0007",
+            "status": "rejected",
+            "order_id": "A-1042",
+            "order_status": "rejected",
+            "customer": "Sharma General Store",
+        }
+    )
+    text = session.live.send_client_content.await_args.kwargs["turns"].parts[0].text
+    assert "reject kar diya" in text and "Order nahi hua" in text
+    assert session.turn.readback is None
 
 
 @pytest.mark.asyncio

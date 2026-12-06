@@ -20,6 +20,7 @@ from app.agent.evidence import is_affirmative
 from app.agent.live import LiveSession
 from app.agent.tools import READ_ONLY_TOOLS, dispatch, dispatch_batch
 from app.connectors.firestore import Record
+from app.engine import approvals
 from app.engine.claims import error_message, model_correction
 from app.engine.confidence import SpeechEvidence
 from app.engine.drafts import OrderEngine
@@ -714,36 +715,51 @@ class VoiceSession:
             await asyncio.sleep(0.1)
 
     async def _approval_event(self, event: dict[str, object]) -> None:
-        draft = self.engine.draft
-        if draft is None or draft.approval_id != event["approval_id"]:
-            return
-        approval_id = event["approval_id"]
-        await self.ws.send_json(approval_event(str(approval_id), str(event["status"])))
-        if event["status"] == "approved":
-            async with self.engine_lock:
-                readback = await asyncio.to_thread(self.engine.readback)
-            if not readback.ok:
-                await self._inject(
-                    f"SYSTEM EVENT: approval {approval_id} approved by owner, but the order "
-                    f"cannot be confirmed: {readback.message} Tell the rep in one sentence."
-                )
-                return
-            speak = readback.data.speak
-            await self._inject(
-                f"SYSTEM EVENT: approval {approval_id} approved by owner. "
-                f'Say exactly: "Approval aa gaya. {speak} Confirm karun?" '
-                "This is not the rep's confirmation.",
-                (readback.data.draft_id, readback.data.version, speak),
+        """The owner answered. The engine has already booked or released the order; say so.
+
+        Events are delivered per approval, so this session asked for it. The rep may have started
+        another order since, so the words name the order by its ID and retailer."""
+        status = str(event["status"])
+        approval_id = str(event["approval_id"])
+        order_id = str(event.get("order_id", ""))
+        order_status = str(event.get("order_status", ""))
+        name = str(event.get("customer", ""))
+        total = int(event.get("total") or 0)
+        await self.ws.send_json(approval_event(approval_id, status))
+        if order_id and order_status in ("confirmed", "rejected"):
+            update: dict[str, object] = {
+                "type": "order.update",
+                "order_id": order_id,
+                "status": order_status,
+            }
+            draft = self.engine.draft
+            if draft is not None and draft.approval_id != approval_id:
+                update["earlier"] = True
+            await self.ws.send_json(update)
+        if status == "approved" and order_status == "confirmed":
+            # The booking is a fact in the records, so the claim guard must not call it false.
+            self.engine.claims.status = "placed"
+            line = f"Approval aa gaya. Order {order_id} confirmed, {name}, total Rs {total:,}."
+        elif status == "approved":
+            line = (
+                f"Approval aa gaya, par order {order_id} ({name}) abhi book nahi hua. "
+                "Owner ERP me dekh sakte hain."
             )
-            return
-        outcome = (
-            "expired because the owner did not answer in 15 minutes"
-            if event["status"] == "expired"
-            else "rejected by owner"
-        )
+        elif status == "released":
+            line = (
+                f"Order {order_id} ({name}) approve hua tha par book nahi ho paya, "
+                "isliye release kar diya."
+            )
+        elif status == "expired":
+            minutes = int(approvals.TIMEOUT.total_seconds() // 60)
+            line = (
+                f"Owner ne {minutes} minute me jawab nahi diya. Order {order_id} ({name}) nahi hua."
+            )
+        else:
+            line = f"Owner ne order {order_id} ({name}) reject kar diya. Order nahi hua."
         await self._inject(
-            f"SYSTEM EVENT: approval {approval_id} {outcome}. The order was not placed. "
-            "Tell the rep in one sentence and offer to reduce the quantity."
+            f"SYSTEM EVENT: approval {approval_id} is {status}. "
+            f'Say exactly: "{line}" Do not ask the rep to confirm; this is already recorded.'
         )
 
     async def _pump_approvals(self) -> None:
