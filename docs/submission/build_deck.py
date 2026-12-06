@@ -2,7 +2,7 @@
 
 Source: ~/Downloads/Context_Overflow_Idea_Submission(1).pptx (the deck we submitted at the idea stage).
 Existing slides keep their design; claims the prototype does not support are corrected, the wireframes
-become real captures, and three slides are added (snapshots, future, links).
+become real captures, and four slides are added (snapshots, noise test, future, links).
 
 Run from services/api:
   VIDEO_URL=<link> uv run --with python-pptx --with pillow python ../../docs/submission/build_deck.py
@@ -214,8 +214,8 @@ def build() -> None:
         sh for sh in s[10].shapes if sh.has_text_frame and sh.text_frame.text.startswith("Targets")
     )
     note.text_frame.paragraphs[0].runs[0].text = (
-        "Measured so far: first audio 614 ms median (real mic, 11 turns). Not yet measured: line-item accuracy "
-        "in real bazaar noise and automation rate; both are the first pilot targets."
+        "Measured so far: first audio 614 ms median (real mic, 11 turns); orders understood with synthetic background noise down to 5 dB. "
+        "Not yet measured: line-item accuracy in a real bazaar and automation rate; both are the first pilot targets."
     )
     for run in note.text_frame.paragraphs[0].runs[1:]:
         run.text = ""
@@ -224,7 +224,7 @@ def build() -> None:
         if shape.has_text_frame and shape.text_frame.text.startswith("Build plan"):
             shape._element.getparent().remove(shape._element)
 
-    # New slides: snapshots, future, links
+    # New slides: snapshots, noise test, future, links
     snap = new_slide(deck, background)
     title(snap, "Snapshots of the prototype")
     picture(snap, HERE / "raw_trace.png", 0.35, 1.15, 4.55, 2.85, (190, 40, 2700, 1800))
@@ -266,6 +266,52 @@ def build() -> None:
         9.3,
         0.4,
         "Deployed on Google Cloud Run: " + URL.replace("https://", "") + "/rep",
+    )
+
+    noise = new_slide(deck, background)
+    title(noise, "Works with background noise (tested with synthetic noise)")
+    card(
+        noise,
+        0.35,
+        1.2,
+        4.6,
+        2.1,
+        "What we tested",
+        "A spoken order streamed live to the deployed app, like a rep's microphone: "
+        "the same Hinglish sentence mixed with pink noise, overlapping market-style chatter and both together, "
+        "at 10, 5 and 0 dB signal-to-noise (0 dB = noise as loud as the voice).",
+        size=10.5,
+    )
+    card(
+        noise,
+        5.05,
+        1.2,
+        4.6,
+        2.1,
+        "What happened",
+        "Down to 5 dB the app still heard the Hindi-spoken order and built the right draft: Sharma General Store, "
+        "8 bags Atta 10 kg and 10 cases Parle-G, Rs 5,760. First audio stayed near 0.6 s with steady noise "
+        "and took 2.6 to 3 s with chatter. At 0 dB with chatter it heard the background voices instead.",
+        size=10.5,
+    )
+    card(
+        noise,
+        0.35,
+        3.45,
+        9.3,
+        1.1,
+        "Found and fixed during the test",
+        "The brand name heard as 'पार्ले जी' and the unit heard as 'केज' made the agent ask again although the "
+        "draft was complete. Both are now matched, with tests; the brand-name fix was re-run on the deployed app.",
+        size=10.5,
+    )
+    banner(
+        noise,
+        0.35,
+        4.7,
+        9.3,
+        0.45,
+        "Synthetic voices, one run per condition: not an accuracy figure. Real bazaar validation is the first pilot target.",
     )
 
     future = new_slide(deck, background)
@@ -328,7 +374,7 @@ def build() -> None:
             fill=PANEL,
         )
 
-    # Move the three new slides before the closing slide
+    # Move the four new slides before the closing slide
     ids = deck.slides._sldIdLst
     entries = list(ids)
     closing = entries[11]

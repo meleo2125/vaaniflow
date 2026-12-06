@@ -353,12 +353,33 @@ class VoiceSession:
         if self.turn.rejected:
             return call, _tool_failure("INVALID_STATE", REASK, f"Say '{REASK}' and nothing else")
         if call.name == "confirm_order" and not self._yes_stands():
+            # Without a fresh read-back the rep's next yes could never count: the model would
+            # repeat the old text and loop. Take the current read-back now so the engine can
+            # check it when it is spoken.
+            speak = await self._refresh_readback()
             return call, _tool_failure(
                 "NO_USER_CONFIRMATION",
                 "Read back the current draft and wait for confirmation.",
-                "Call readback first, speak it, and wait for a new direct yes.",
+                (
+                    f"Speak this word for word, then ask 'Confirm karun?' and wait for a new "
+                    f"direct yes: {speak}"
+                    if speak
+                    else "Call readback first, speak it, and wait for a new direct yes."
+                ),
             )
         return call, None
+
+    async def _refresh_readback(self) -> str | None:
+        """The current draft's read-back, armed to be checked against what the agent speaks."""
+        if self.engine.draft is None:
+            return None
+        async with self.engine_lock:
+            result = await self._call(types.FunctionCall(name="readback", args={}))
+        if not result["ok"]:
+            return None
+        data = result["data"]
+        self.turn.readback = (data["draft_id"], data["version"], data["speak"])
+        return str(data["speak"])
 
     async def _after(self, call: types.FunctionCall, result: dict) -> None:
         if not result["ok"]:

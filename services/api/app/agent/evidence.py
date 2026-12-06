@@ -38,8 +38,23 @@ _UNDO_FILLER = {
 }  # fmt: skip
 
 
+_YES_WORDS = {"haan", "han", "ha", "haa", "हाँ", "हां", "yes", "यस", "ஆம்"}
+_CONFIRM_WORDS = {
+    "confirm", "kar", "karo", "kardo", "do", "कर", "करो", "दो", "कंफर्म", "कन्फर्म", "कनफर्म",
+}  # fmt: skip
+
+
 def is_affirmative(text: str) -> bool:
-    return "?" not in text and "？" not in text and tokens(text) in _YES
+    """A whole turn that is a yes: a yes word, alone or with "kar do" or "confirm".
+    Anything else in the turn ("nahi", a number, a name) is not a yes."""
+    if "?" in text or "？" in text:
+        return False
+    words = tokens(text)
+    return words in _YES or (
+        0 < len(words) <= 4
+        and all(word in _YES_WORDS | _CONFIRM_WORDS for word in words)
+        and any(word in _YES_WORDS for word in words)
+    )
 
 
 def is_undo_request(text: str) -> bool:
