@@ -32,12 +32,26 @@ lexicon:
   customers:
     # aliases are seeded in seed/customers.json; this list is only the phonetic-normalisation rules
     normalise: [strip_honorifics, collapse_vowels, devanagari_to_latin]
-    honorifics: [ji, sahab, bhai, anna, ayya, seth, sheth]
+    honorifics: [ji, sahab, bhai, anna, ayya, seth, sheth, "அண்ணா", "அண்ணன்", "ஐயா"]
     # Words that join an area to a name ("SV Road wale Sharma ji"); dropped once an area is found.
     area_words: [wale, wala, wali, vale, vala, ke, ki, ka, mein, me, pe, par, area, side, "वाले", "वाला", "वाली", "के", "की", "में", "पर"]
+    # Words that say "the shop" or "at": never part of a name ("Khan bhai ki dukan", "Verma ke yahan").
+    filler: [yahan, yaha, dukan, dukaan, kadai, shop, "यहाँ", "यहां", "दुकान", "கடை"]
+    # Words that say what kind of shop it is. They appear in retailer names ("Khan Stores"), so they
+    # never carry a match alone, and one the retailer does not have turns a sure match into a question.
+    shop_words: [store, stores, mart, traders, provision, provisions, general, super, supermarket, market, kirana, bhandar, enterprises]
+  skus:
+    # Packaging words in product names ("12 packs", "12 pouch case"): they never carry a match alone.
+    packaging: [pack, packs, pouch, pouches]
+    # Other kinds of a product the catalog does not stock ("chana dal", "soya oil"): a query naming
+    # one never falls back to the product that has only the plain name.
+    variants: [chana, channa, chane, moong, mung, urad, udad, masoor, soya, soybean, mustard, sarso, sarson, groundnut, peanut, coconut, olive, "चना", "मूंग", "उड़द", "मसूर", "सोया", "सरसों", "मूंगफली", "नारियल"]
+    # Request words that name nothing ("20 kilo atta chahiye"). Any other word the catalog does not
+    # know could be another product ("mustard oil"), so the model's id is not taken on trust then.
+    filler: [chahiye, chahie, chaahiye, chaiye, please, pls, plz, bhaiya, bhaiyya, mujhe, hamein, humein, dena, dijiye, de, do, aur, bhi, wala, wali, wale, "चाहिए", "प्लीज़", "मुझे", "दीजिए", "भैया"]
   units:
     bag:    [bag, bori, bora, thaila, "बैग", "बोरी", "பை"]
-    case:   [case, peti, carton, box, dabba, "पेटी", "केस"]
+    case:   [case, peti, carton, box, dabba, "पेटी", "केस", "केज", "केश", "कैस"]
     carton: [carton, katta]
   numbers:
     # model handles Hindi/Tamil numerals; engine only sanity-checks the integer it gets
@@ -47,6 +61,9 @@ lexicon:
     needs_unit_after: [do, "दो"]
     # A count next to one of these is a fraction, decimal, sign or larger compound number.
     modifiers: [minus, negative, point, decimal, half, adha, aadha, thousand, lakh, crore, hazaar, hajar, "डेढ़", "ढाई", "आधा", "हजार", "हज़ार", "दशमलव"]
+  # A letter said aloud, as the speech recogniser spells it in Devanagari: "Parle-G" is heard as "पार्ले जी".
+  letter_names:
+    g: [ji]
   # Spoken count words the engine looks for in the rep's own transcript before it accepts a quantity.
   number_words:
     ek: 1
@@ -126,6 +143,51 @@ lexicon:
     sau: 100
     hundred: 100
     "सौ": 100
+    # Round numbers a rep says in Hindi and Tamil (D-101). Tamil spellings are by ear: a Tamil
+    # speaker should check them before the demo is judged in Tamil.
+    pachees: 25
+    pachis: 25
+    pacchis: 25
+    chaalis: 40
+    chalees: 40
+    chaliis: 40
+    saath: 60
+    sath: 60
+    "साठ": 60
+    sattar: 70
+    "सत्तर": 70
+    assi: 80
+    "अस्सी": 80
+    nabbe: 90
+    nabbay: 90
+    "नब्बे": 90
+    "ஒன்று": 1
+    "ஒரு": 1
+    "இரண்டு": 2
+    "ரெண்டு": 2
+    "மூன்று": 3
+    "மூணு": 3
+    "நான்கு": 4
+    "நாலு": 4
+    "ஐந்து": 5
+    "அஞ்சு": 5
+    "ஆறு": 6
+    "ஏழு": 7
+    "எட்டு": 8
+    "ஒன்பது": 9
+    "பத்து": 10
+    "இருபது": 20
+    "முப்பது": 30
+    "நாற்பது": 40
+    "ஐம்பது": 50
+    "நூறு": 100
+    onnu: 1
+    rendu: 2
+    moonu: 3
+    naalu: 4
+    anju: 5
+    pathu: 10
+    irupathu: 20
 
 validation_rules:        # see docs/POLICY_RULES.md for the full table
   - {id: P-STOCK,   tier: T1, check: stock_available}

@@ -91,7 +91,7 @@ def find_claim(text: str) -> Claim | None:
     return next(claims(text), None)
 
 
-_EDITS = frozenset({"update_order", "upsert_draft", "edit_draft_line"})
+_EDITS = frozenset({"draft_order", "update_order", "upsert_draft", "edit_draft_line"})
 
 
 class ClaimLedger:

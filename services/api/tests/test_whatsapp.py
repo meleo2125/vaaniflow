@@ -92,3 +92,22 @@ def test_non_owner_and_unknown_button_ignored(resolver: Mock) -> None:
     outsider = {**button(), "from": "15550100124"}
     assert post(messages=[outsider, button("invalid:AP-0007")]).status_code == 200
     resolver.assert_not_called()
+
+
+def test_two_deliveries_of_one_tap_at_the_same_time_resolve_once(resolver: Mock) -> None:
+    """WhatsApp can deliver a webhook twice at once; each runs in its own thread."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    resolver.side_effect = lambda *args, **kwargs: (time.sleep(0.2), "OK")[1]
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(lambda _: whatsapp._resolve_button(button(), 0.0), range(2)))
+    assert resolver.call_count == 1
+    assert results.count("AP-0007") == 1
+
+
+def test_a_tap_whose_resolution_crashed_can_be_sent_again(resolver: Mock) -> None:
+    resolver.side_effect = [RuntimeError("firestore down"), "OK"]
+    with pytest.raises(RuntimeError):
+        whatsapp._resolve_button(button(), 0.0)
+    assert whatsapp._resolve_button(button(), 0.0) == "AP-0007"

@@ -363,3 +363,19 @@ def test_client_undo_frame_cannot_reach_another_sessions_order(typed_session) ->
     assert event["type"] == "error" and event["code"] == "NOT_FOUND"
     assert FirestoreConnector(project).get_order("A-1001")["status"] == "confirmed"
     ws.send_json({"type": "stop"})
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("हां, कंफर्म कर दो।", True),
+        ("हां, कर दो।", True),
+        ("haan confirm karo", True),
+        ("yes confirm", True),
+        ("confirm kar do", False),
+        ("haan 6 bag", False),
+        ("haan nahi", False),
+    ],
+)
+def test_a_yes_may_carry_confirm_and_kar_do(text: str, expected: bool) -> None:
+    assert is_affirmative(text) is expected

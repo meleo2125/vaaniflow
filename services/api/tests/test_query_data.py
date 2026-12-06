@@ -120,9 +120,9 @@ def test_an_unknown_name_is_flagged_not_answered_as_if_it_were_found() -> None:
         entity="retailers",
         where=[{"field": "name", "op": "like", "value": "Zzyzx Traders"}],
     )
-    # "Traders" alone resembles Patel Traders: shown, but flagged, never presented as the answer.
-    assert result.ok and result.data.ambiguous is True
-    assert "ask" in (result.data.note or "").lower()
+    # "Traders" is a shop word, not a name: it must not bring in Patel Traders (D-98). An unknown
+    # name finds nothing, so the agent says so instead of answering about another retailer.
+    assert result.ok and result.data.rows == [] and result.data.total == 0
 
 
 @pytest.mark.parametrize("spoken", ["SV Road", "sv road", "S V Road", "SV Road area", "एसवी रोड"])

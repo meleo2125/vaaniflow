@@ -162,3 +162,10 @@ def test_a_count_of_orders_is_not_a_claim_that_one_was_placed(text: str) -> None
 )
 def test_a_real_claim_near_a_number_is_still_found(text: str) -> None:
     assert find_claim(text) is not None
+
+
+def test_a_new_draft_order_ends_the_old_placed_status() -> None:
+    ledger = ClaimLedger()
+    ledger.record("confirm_order", ok=True)
+    ledger.record("draft_order", ok=True)
+    assert ledger.status is None

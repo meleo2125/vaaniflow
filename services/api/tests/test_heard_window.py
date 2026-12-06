@@ -58,12 +58,13 @@ def test_words_said_earlier_still_back_the_retailer_product_and_quantity() -> No
     assert result.data.speak == "Sharma General Store: 5 bag Atta 5 kg bag, total Rs 1,100."
 
 
-def test_only_the_last_three_turns_count() -> None:
+def test_only_the_last_six_turns_count() -> None:
     engine = make()
-    for n, text in enumerate(["25 kilo Sharma ji", "haan theek hai", "5 kilo wale", "atta"], 1):
+    texts = ["25 kilo Sharma ji", "haan", "theek hai", "achha", "5 kilo wale", "ok", "atta"]
+    for n, text in enumerate(texts, 1):
         engine.hear(turn(n, text))
-    result = engine.update_order(atta(5, basis="25 kg / 5 kg bag"), evidence=turn(4, "atta"))
-    assert result.data.lines[0].status == "unbound_qty"  # the 25 was said four turns ago
+    result = engine.update_order(atta(5, basis="25 kg / 5 kg bag"), evidence=turn(7, "atta"))
+    assert result.data.lines[0].status == "unbound_qty"  # the 25 was said seven turns ago
 
 
 def test_a_turn_without_words_or_seen_twice_is_not_added() -> None:

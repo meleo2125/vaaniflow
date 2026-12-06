@@ -1459,6 +1459,19 @@ class OrderEngine:
                 self.last_version, self.draft, self.slate_draft = draft.version, None, False
             self._order_changed("confirm_order", data.order_id, data.status, start)
         message = "The order is confirmed."
+        if code == "IDEMPOTENT_REPLAY" and data.status == "confirmed":
+            # A retry after an error that hit after the commit: the key holds this session's own
+            # draft, so the order really is placed, and the claim guard must agree (D-100).
+            self.claims.status = "placed"
+            self.emit_trace(
+                self.session_id,
+                "commit",
+                "rule",
+                "confirm_order",
+                "ok",
+                0,
+                {"order_id": data.order_id, "status": data.status, "replay": True},
+            )
         if code == "IDEMPOTENT_REPLAY":
             message = f"The existing order's current status is {data.status.replace('_', ' ')}."
         return ToolSuccess[ConfirmOrderData](

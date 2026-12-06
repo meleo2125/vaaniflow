@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from collections.abc import Iterator
 from typing import Any
@@ -22,6 +23,7 @@ logger = logging.getLogger(__name__)
 approval_pattern = re.compile(r"AP-[0-9]{4,8}")
 # The spike runs one worker. A restart clears webhook deduplication.
 seen_messages: set[str] = set()
+_seen_lock = threading.Lock()
 safe_window_error_text = {
     "Re-engagement message",
     "(#131047) Re-engagement message",
@@ -233,11 +235,16 @@ def _resolve_button(message: dict[str, Any], received_at: float) -> str | None:
     if message.get("from") != owner_digits:
         logger.warning("WhatsApp button reply ignored because the sender does not match the owner")
         return None
-    if message_id in seen_messages:
-        return None
+    with _seen_lock:  # a message delivered twice at once must resolve (and announce) once
+        if message_id in seen_messages:
+            return None
+        seen_messages.add(message_id)
     approval_id, decision = result
-    code = approvals.resolve_approval(approval_id, decision, via="whatsapp")
-    seen_messages.add(message_id)
+    try:
+        code = approvals.resolve_approval(approval_id, decision, via="whatsapp")
+    except Exception:
+        seen_messages.discard(message_id)  # a crash leaves the approval open: allow a resend
+        raise
     try:
         timestamp = int(message.get("timestamp"))
     except (TypeError, ValueError):
