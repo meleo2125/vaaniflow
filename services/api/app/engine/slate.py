@@ -32,7 +32,7 @@ from app.engine.matching import (
 from app.packs import ActionPack
 from app.tool_models import EntityRefInput, UpdateItemInput, UpdateOrderInput
 
-WINDOW = 3  # the current turn and the two before it
+WINDOW = 6  # the current turn and the five before it
 OPTION_LIMIT = 3
 
 type Unbound = Literal["unheard", "unit", "limit"]
@@ -206,6 +206,20 @@ def _support(
     return None
 
 
+def _said_by_name(
+    candidate: Candidate, window: Sequence[SpeechEvidence], pack: ActionPack
+) -> SpeechEvidence | None:
+    """The model sent a name the rep did not say (the catalog's "Sharma General Store" for the rep's
+    "Sharma ji"). When the rep did say one of this entity's own names in a recent turn, that turn is
+    the evidence; otherwise there is none."""
+    names = [_forms(name, pack) for name in (candidate.name, *candidate.aliases)]
+    for turn in reversed(window):
+        forms = _forms(turn.transcript or "", pack)
+        if any(name and contains(forms, name) for name in names):
+            return turn
+    return None
+
+
 def _clear_lead(resolution: Resolution) -> bool:
     """The first match fits the words well (at least the score a covered name gets with one
     word set aside) and leads the second by a clear margin. A tie, as for "atta" between three
@@ -251,7 +265,7 @@ def resolve_ref(
     if resolution.decision == "proceed":
         if proven and top.id != ref.id:
             return Resolved(problem="rejected")
-        return Resolved(entity_id=top.id, turn=turn or current)
+        return Resolved(entity_id=top.id, turn=turn or _said_by_name(top, window, pack) or current)
     if (
         kind == "sku"
         and proven
@@ -471,16 +485,33 @@ class SlateMerge:
             ),
             None,
         )
+        units = unit_words(self.pack, str(sku["unit"]))
+        if start is None and target:
+            return self._carried(line, item, units)
         if start is None or not target:
             return False
         end = start + len(target) - 1
-        units = unit_words(self.pack, str(sku["unit"]))
         near = sorted(
             (min(abs(c.index - start), abs(c.index - end)), c.value)
             for c in self.counted
             if c.after in units
         )
         return bool(near) and near[0][1] == item.qty and (len(near) == 1 or near[0][0] < near[1][0])
+
+    def _carried(self, line: Line, item: UpdateItemInput, units: set[str]) -> bool:
+        """The product was named in an earlier turn ("atta", then "10 kilo wala", then "5 bag").
+        Its count is the one number in this turn followed by the product's own unit word, and only
+        when no other line in the order is sold in that unit, so the count cannot belong to
+        another line."""
+        others = [
+            ln
+            for ln in self.slate.lines
+            if ln.key != line.key
+            and ln.sku_id
+            and unit_words(self.pack, str(self.skus[ln.sku_id]["unit"])) == units
+        ]
+        matching = [c for c in self.counted if c.after in units]
+        return not others and len(matching) == 1 and matching[0].value == item.qty
 
     def _calculation(self, line: Line, item: UpdateItemInput) -> str | None:
         """The checked, speakable basis of a calculated quantity, or None to refuse it."""

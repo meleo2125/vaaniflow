@@ -155,3 +155,46 @@ def test_a_recogniser_spelling_of_case_still_binds_the_quantity(rep: Rep, spelli
         },
     )
     assert result.data.low_confidence_slots == []
+
+
+def test_an_order_spread_over_turns_after_an_address_question_reads_back(rep: Rep) -> None:
+    """A real session: address question, "uska order likho atta ka", "10 kilo wala", then "5 bag aur
+    10 case Parle-G". The draft was right but the agent asked again: the retailer was sent by its
+    catalog name (the rep said "Sharma ji" five turns back) and the 5 had no product in its turn."""
+    for text in [
+        "शर्मा जी का एड्रेस क्या है?",
+        "शिव मंदिर वाले।",
+        "ठीक है, उनका ऑर्डर लिखो आटे का।",
+        "10 किलो वाला।",
+    ]:
+        rep.says(text, voice=True)
+    result = rep.says(
+        "5 बैग कर दो। और पार्ले-जी के 10 केस कर दो।",
+        {
+            "customer": {"query": "Sharma General Store"},
+            "items": [
+                {"sku": {"query": "10 kilo atta"}, "unit": "bag", "qty": 5},
+                {"sku": {"query": "Parle-G"}, "unit": "case", "qty": 10},
+            ],
+        },
+        voice=True,
+    )
+    assert result.data.low_confidence_slots == []
+    assert result.data.speak is not None and "5 bag Atta 10 kg bag" in result.data.speak
+
+
+def test_a_count_with_no_product_stays_unassigned_when_two_lines_share_its_unit(rep: Rep) -> None:
+    for text in ["शर्मा जी", "आटा", "चावल"]:
+        rep.says(text, voice=True)
+    result = rep.says(
+        "5 बैग और 10 बैग",
+        {
+            "customer": {"query": "Sharma ji"},
+            "items": [
+                {"sku": {"query": "10 kilo atta"}, "unit": "bag", "qty": 5},
+                {"sku": {"query": "rice 25 kg"}, "unit": "bag", "qty": 10},
+            ],
+        },
+        voice=True,
+    )
+    assert result.data.speak is None
