@@ -38,3 +38,16 @@ Fix (uncommitted, not deployed): `lexicon.letter_names` in `packs/distributor_or
 "ji" when heard words and transcript are compared (`slate._forms`); test in `tests/test_slate_dead_ends.py`. Full suite:
 1,024 passed, 122 skipped, 1 failed (`test_dev_api::test_demo_approval_lets_a_visitor_act_as_the_owner_on_the_demo_screen`
 touches real Firestore and fails the same without this change).
+
+## After the fix (revision vaaniflow-00029-5ps, same files, one run each)
+| voice | noise_snr | draft lines, total | first audio ms |
+|---|---|---|---|
+| order_hi | clean | atta 8 + Parle-G 10, 5,760 | 577 |
+| order_hi | crowd 5 dB | atta 8 + Parle-G 10, 5,760 | 3,039 |
+| order_en | clean | atta 1 + Parle-G 10, 2,820 | 615 |
+| order_en | crowd 10 dB | atta 1 + Parle-G 10, 2,820 | 2,626 |
+| order_en | pink 5 dB | atta 1 + Parle-G 10, 2,820 | 589 |
+
+Parle-G is now added every time. The English-voice file is still heard as "एक बैग" (one bag); the Hindi voice reads the same
+quantity as 8 in every run including crowd at 5 dB. Quantity from that TTS voice is a synthetic-voice problem, not measured on people.
+Babble and crowd noise delay the first audio to about 2.6 to 3 s while pink noise does not; cause not investigated.
