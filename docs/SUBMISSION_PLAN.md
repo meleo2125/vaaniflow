@@ -75,11 +75,11 @@ about trust at the edges: product names heard in noisy speech (we moved from key
 pick the product and the engine verify it), a visitor who could have undone someone else's order (fixed by refusing reused
 session ids), and tool errors that must never be reported as success. Every change has a recorded decision (D-1 to D-101).
 
-## 6. Deck (Build 2036 prototype template, 15 slides)
-Source: the idea deck text in `~/Downloads/Context_Overflow_Idea_Submission.pptx`, updated to what is built.
-Slide 6 (wireframes) is replaced by real screenshots; slide 10 holds the live captures; slide 11 holds only measured
-numbers (see below); slide 12 carries the reviewers' feedback as the roadmap (noisy-market validation of phonetic SKU
-matching, live Tally or Zoho endpoint, zero-wrong-customer commit rate in a pilot); slide 13 the three links.
+## 6. Deck (our submitted idea deck, updated)
+Source: `~/Downloads/Context_Overflow_Idea_Submission(1).pptx`, built by `docs/submission/build_deck.py`. Claims the prototype
+does not support (noise meter, voice summary, BigQuery and Looker dashboards) are removed; the wireframes slide holds real
+screens; added slides: snapshots, performance report (measured numbers only), future development (the reviewers' feedback)
+and the three links.
 
 Measured so far (cite the source in the notes, nothing else on the slide): first audio 614 ms median from speech end
 (D-22, real mic); 1,330 ms from last voiced chunk; full test suite 1,108 passing; scripted golden path 12 checks passing
