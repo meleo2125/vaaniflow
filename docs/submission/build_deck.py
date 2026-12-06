@@ -2,7 +2,7 @@
 
 Source: ~/Downloads/Context_Overflow_Idea_Submission(1).pptx (the deck we submitted at the idea stage).
 Existing slides keep their design; claims the prototype does not support are corrected, the wireframes
-become real captures, and four slides are added (snapshots, performance, future, links).
+become real captures, and three slides are added (snapshots, future, links).
 
 Run from services/api:
   VIDEO_URL=<link> uv run --with python-pptx --with pillow python ../../docs/submission/build_deck.py
@@ -75,16 +75,22 @@ def banner(slide, x, y, w, h, label):
     box(slide, x, y, w, h, [(label, 11, True, LIME)], fill=INK)
 
 
-def picture(slide, path: Path, x, y, w, h) -> None:
+RECEIPT = (540, 20, 1700, 1120)  # the order receipt, without the empty grey around it
+PPI = 250  # pixels per inch the screenshot is stored at, so it stays sharp when zoomed in the PDF
+
+
+def picture(slide, path: Path, x, y, w, h, crop: tuple[int, int, int, int] | None = None) -> None:
+    """Place a screenshot, optionally cropped (left, top, right, bottom in source pixels), as large
+    as the box allows, at PPI pixels per inch."""
     image = Image.open(path).convert("RGB")
-    scale = min(w / image.width, h / image.height)
-    image = image.resize(
-        (int(image.width * scale * 150 / 2.5), int(image.height * scale * 150 / 2.5))
-    )
+    if crop:
+        image = image.crop(crop)
+    inches = min(w / image.width, h / image.height)  # inches per source pixel
+    width, height = image.width * inches, image.height * inches
+    image = image.resize((round(width * PPI), round(height * PPI)), Image.LANCZOS)
     buffer = io.BytesIO()
-    image.save(buffer, "JPEG", quality=88)
+    image.save(buffer, "JPEG", quality=93, subsampling=0)
     buffer.seek(0)
-    width, height = image.width / 150 * 2.5, image.height / 150 * 2.5
     slide.shapes.add_picture(
         buffer,
         Inches(x + (w - width) / 2),
@@ -137,27 +143,18 @@ def build() -> None:
 
     # 6 Wireframes become real screens
     keep = [sh for sh in s[5].shapes if sh.shape_type == 13]
-    heading = next(
-        sh
-        for sh in s[5].shapes
-        if sh.has_text_frame and sh.text_frame.text.startswith("Wireframes")
-    )
     for shape in list(s[5].shapes):
-        if shape not in keep and shape is not heading:
+        if shape not in keep:
             shape._element.getparent().remove(shape._element)
-    heading.text_frame.paragraphs[0].runs[
-        0
-    ].text = "Screens: the first draft, then the credit gate (captured from the deployed prototype)"
-    for run in heading.text_frame.paragraphs[0].runs[1:]:
-        run.text = ""
-    picture(s[5], HERE / "raw_rep_draft.png", 0.35, 1.2, 4.55, 2.85)
-    picture(s[5], HERE / "raw_rep_credit.png", 5.1, 1.2, 4.55, 2.85)
+    title(s[5], "Screens: the first draft, then the credit gate (captured from the deployed prototype)")
+    picture(s[5], HERE / "raw_rep_draft.png", 0.35, 1.15, 4.55, 3.2, RECEIPT)
+    picture(s[5], HERE / "raw_rep_credit.png", 5.1, 1.15, 4.55, 3.2, RECEIPT)
     box(
         s[5],
         0.35,
-        4.15,
+        4.4,
         4.55,
-        1.0,
+        0.9,
         [
             (
                 "“Sharma ji ke yahan 8 bag das kilo atta aur 10 case Parle-G likh do.” Total Rs 5,760, credit within the limit, read-back asked.",
@@ -170,9 +167,9 @@ def build() -> None:
     box(
         s[5],
         5.1,
-        4.15,
+        4.4,
         4.55,
-        1.0,
+        0.9,
         [
             (
                 "“Nahi, atta 25 bag.” The draft edits in place: Rs 12,900, credit Rs 46,500 over a Rs 40,000 limit, owner approval needed.",
@@ -227,11 +224,11 @@ def build() -> None:
         if shape.has_text_frame and shape.text_frame.text.startswith("Build plan"):
             shape._element.getparent().remove(shape._element)
 
-    # New slides: snapshots, performance, future, links
+    # New slides: snapshots, future, links
     snap = new_slide(deck, background)
     title(snap, "Snapshots of the prototype")
-    picture(snap, HERE / "raw_trace.png", 0.35, 1.15, 4.55, 2.85)
-    picture(snap, HERE / "raw_erp.png", 5.1, 1.15, 4.55, 2.85)
+    picture(snap, HERE / "raw_trace.png", 0.35, 1.15, 4.55, 2.85, (190, 40, 2700, 1800))
+    picture(snap, HERE / "raw_erp.png", 5.1, 1.15, 4.55, 2.85, (465, 30, 2880, 1330))
     box(
         snap,
         0.35,
@@ -270,46 +267,6 @@ def build() -> None:
         0.4,
         "Deployed on Google Cloud Run: " + URL.replace("https://", "") + "/rep",
     )
-
-    perf = new_slide(deck, background)
-    title(perf, "Prototype performance report")
-    rows = [
-        (
-            "First audio, real microphone",
-            "614 ms median from speech end; 1,330 ms from the last voiced chunk (includes the 700 ms silence wait). 11 replied turns, one 74 s session, local machine to AI Studio (D-22).",
-        ),
-        (
-            "Engine decision time",
-            "Validate and read-back finished within 110 ms of the transcript in a deployed run (order A-1042 trace).",
-        ),
-        (
-            "Scripted golden path",
-            "Passed on the deployed service: draft Rs 5,760, credit flagged at Rs 46,500 over Rs 40,000, approval, order booked, stock 175 and 70, undo restores 200, 80 and Rs 33,600.",
-        ),
-        (
-            "Rep's first word to order booked",
-            "23 s in the typed run, including the owner's approval, from the trace.",
-        ),
-        (
-            "Automated tests",
-            "1,100+ passing: matching, policy, undo, approval races, public-session limits.",
-        ),
-        (
-            "Not yet measured",
-            "Line-item accuracy in real bazaar noise, automation rate over many orders, cost per order from billing. These are the pilot's first targets.",
-        ),
-    ]
-    for index, (head, body) in enumerate(rows):
-        card(
-            perf,
-            0.35 + (index % 2) * 4.7,
-            1.2 + (index // 2) * 1.35,
-            4.6,
-            1.25,
-            head,
-            body,
-            size=10,
-        )
 
     future = new_slide(deck, background)
     title(future, "Additional details and future development")
@@ -371,7 +328,7 @@ def build() -> None:
             fill=PANEL,
         )
 
-    # Move the four new slides before the closing slide
+    # Move the three new slides before the closing slide
     ids = deck.slides._sldIdLst
     entries = list(ids)
     closing = entries[11]
