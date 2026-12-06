@@ -130,3 +130,28 @@ def test_parle_g_sent_in_latin_is_supported_by_a_devanagari_transcript(rep: Rep)
         },
     )
     assert [line.status for line in result.data.lines] == ["ok", "ok"]
+
+
+@pytest.mark.parametrize("spelling", ["केस", "केज", "केश"])
+def test_a_recogniser_spelling_of_case_still_binds_the_quantity(rep: Rep, spelling: str) -> None:
+    """A real voice session heard "10 केज पार्ले जी" (case as "kej"): the quantity was left unbound
+    and the agent asked for the quantity and unit again although the draft was complete."""
+    result = rep.says(
+        f"शर्मा जी के यहां आठ बैग 10 किलो आटा। और 10 {spelling} पार्ले जी लिख दो।",
+        {
+            "customer": {"heard": "Sharma ji", "query": "Sharma ji"},
+            "items": [
+                {
+                    "sku": {"id": "SKU-ATTA-10", "heard": "10 kilo atta", "query": "10 kilo atta"},
+                    "qty": 8,
+                    "unit": "bag",
+                },
+                {
+                    "sku": {"id": "SKU-PARLEG-12", "heard": "Parle-G", "query": "Parle-G"},
+                    "qty": 10,
+                    "unit": "case",
+                },
+            ],
+        },
+    )
+    assert result.data.low_confidence_slots == []

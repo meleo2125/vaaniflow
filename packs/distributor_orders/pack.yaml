@@ -51,7 +51,7 @@ lexicon:
     filler: [chahiye, chahie, chaahiye, chaiye, please, pls, plz, bhaiya, bhaiyya, mujhe, hamein, humein, dena, dijiye, de, do, aur, bhi, wala, wali, wale, "चाहिए", "प्लीज़", "मुझे", "दीजिए", "भैया"]
   units:
     bag:    [bag, bori, bora, thaila, "बैग", "बोरी", "பை"]
-    case:   [case, peti, carton, box, dabba, "पेटी", "केस"]
+    case:   [case, peti, carton, box, dabba, "पेटी", "केस", "केज", "केश", "कैस"]
     carton: [carton, katta]
   numbers:
     # model handles Hindi/Tamil numerals; engine only sanity-checks the integer it gets
